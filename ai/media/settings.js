@@ -28,6 +28,7 @@
       { key: 'agent.autoRun', label: 'Run npm and the dev server', desc: 'Glazecode runs only npm install and npm run dev, in a terminal you can see. Never in Restricted Mode.', type: 'toggle' },
       { key: 'agent.autoContinue', label: 'Continue cut-off answers', desc: 'When the connection drops or the answer hits the length limit, carry on where it stopped.', type: 'toggle' },
       { key: 'agent.autoRepair', label: 'Repair errors automatically', desc: 'After building, check the editor, the browser console and the dev server, and let the AI fix what it finds (up to 3 times).', type: 'toggle' },
+      { key: 'agent.creditLink', label: 'Credit Glazecode in the footer', desc: 'Add a small "Made with Glazecode" link to the footer of websites the Agent builds. It helps other people find Glazecode. You can also delete the line from the footer yourself.', type: 'toggle' },
       { key: 'maxContextChars', label: 'Project context', desc: 'How much of your project the AI sees with each message. More context is slower on small models.', type: 'range', min: 4000, max: 120000, step: 2000, fmt: (v) => `${Math.round(v / 1000)}k chars` },
     ] },
     { id: 'complete', title: 'Autocomplete', icon: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h6M3 11.5h3.5"/><path d="M11 9.5v4"/></svg>', rows: [

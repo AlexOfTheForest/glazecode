@@ -949,7 +949,11 @@ class ChatViewProvider {
       getRoot: async () => this.ensureRoot(this.lastUserText()),
       peekRoot: () => this.root(),
       hints: this.hintFiles(),
-      repair: (rel, code) => (this.websiteWork(snap) ? website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p)), this.plan && this.plan.web && this.plan.state === 'running' ? this.plan.tones : null) : code),
+      repair: (rel, code) => {
+        if (!this.websiteWork(snap)) return code;
+        const out = website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p)), this.plan && this.plan.web && this.plan.state === 'running' ? this.plan.tones : null);
+        return cfg.get('agent.creditLink', true) ? website.credit(rel, out) : out;
+      },
       post: (msg) => {
         this.post({ ...msg, runId });
         if (msg.type === 'fileDone' && /\.html?$/i.test(msg.path)) this.autoPreview(run, msg.path);

@@ -29,6 +29,7 @@ const KEYS = {
   'agent.autoRun': 'boolean',
   'agent.autoContinue': 'boolean',
   'agent.autoRepair': 'boolean',
+  'agent.creditLink': 'boolean',
   'autocomplete.enabled': 'boolean',
   'autocomplete.mode': ['fim', 'chat'],
   'autocomplete.model': 'string',

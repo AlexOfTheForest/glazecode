@@ -825,6 +825,20 @@ function repairRules(rel, code, exists, tones, cp) {
   return `${out.slice(0, at)}import { ${missing.join(', ')} } from 'lucide-react';\n${out.slice(at)}`;
 }
 
+// "Made with Glazecode" as the last line of the footer, unless the user turned it off in the settings
+const CREDIT_URL = 'https://alexoftheforest.github.io/glazecode/';
+function credit(rel, code) {
+  const jsx = /\.[jt]sx$/i.test(rel);
+  if (!jsx && !/\.html?$/i.test(rel)) return code;
+  const end = code.lastIndexOf('</footer>');
+  if (end < 0 || code.includes(CREDIT_URL)) return code;
+  const indent = (code.slice(code.lastIndexOf('\n', end) + 1, end).match(/^[ \t]*/) || [''])[0];
+  const cls = jsx ? 'className' : 'class';
+  const line = `${indent}  <p ${cls}="mt-6 text-xs opacity-70">Made with <a href="${CREDIT_URL}" ${cls}="underline">Glazecode</a></p>\n`;
+  const at = code.lastIndexOf('\n', end) + 1;
+  return code.slice(0, at) + line + code.slice(at);
+}
+
 /** Files a website step needs in full; the others are only listed, so small models keep room to answer. */
 function stepFiles(list, i, vite = true) {
   if (!vite) return ['index.html', 'script.js'];
@@ -834,4 +848,4 @@ function stepFiles(list, i, vite = true) {
   return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
 }
 
-module.exports = { onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
+module.exports = { credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };

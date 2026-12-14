@@ -358,6 +358,17 @@ const server = http.createServer((req, res) => {
         !/setOpen\(!open\)|#about/.test(hero) && /<h1>Hi<\/h1>/.test(hero) ? ok('website: a copy of the phone menu inside another section is removed') : bad(`website menu copy: ${hero}`);
         const faq = W.repairJsx('src/components/Faq.jsx', "const [open, setOpen] = useState(false);\nreturn <section><button onClick={() => setOpen(!open)}>Q</button>{open && <p>A</p>}</section>;");
         /setOpen\(!open\)/.test(faq) ? ok('website: an FAQ that opens answers is left alone') : bad('website faq toggle removed');
+        {
+          const foot = 'export default function Footer() {\n  return (\n    <footer className="bg-ink">\n      <p>© 2026 Bakery</p>\n    </footer>\n  );\n}\n';
+          const once = W.credit('src/components/Footer.jsx', foot);
+          const lines = once.split('\n');
+          const at = lines.findIndex((l) => l.includes('Made with'));
+          at > 0 && lines[at + 1].trim() === '</footer>' && /^ {6}<p className=/.test(lines[at]) && W.credit('src/components/Footer.jsx', once) === once
+            ? ok('website: the credit goes inside the footer once, lined up with the other lines') : bad(`website credit jsx: ${once}`);
+          const html = W.credit('index.html', '<body>\n  <footer>\n    <p>x</p>\n  </footer>\n</body>\n');
+          /<p class="mt-6[^>]*>Made with <a href="https:\/\/alexoftheforest\.github\.io\/glazecode\/" class="underline">/.test(html) && W.credit('src/components/Hero.jsx', '<section />') === '<section />' && W.credit('style.css', 'footer{}') === 'footer{}'
+            ? ok('website: the credit uses class in HTML and leaves files without a footer alone') : bad(`website credit html: ${html}`);
+        }
         W.lintHeadings('src/components/Faq.jsx', '<h2 className="x">Our clients</h2>', { 'src/components/Reviews.jsx': '<h2>Our clients</h2>' }).length === 1 && W.lintHeadings('src/components/Faq.jsx', '<h2>Questions</h2>', { 'src/components/Reviews.jsx': '<h2>Our clients</h2>' }).length === 0 ? ok('website: a section that repeats another heading is sent back for repair') : bad('website duplicate heading');
       }
       {

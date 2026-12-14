@@ -117,6 +117,7 @@ API keys and the ChatGPT and Copilot sign-ins are stored in the Windows Credenti
 |---|---|---|
 | **Chat** | `Ctrl+L` | Ask about the open file or selection. A chip shows exactly what will be attached; click it to exclude. `+ file` attaches more. Code blocks have **Copy / Insert / Apply**. |
 | **Agent, Ask, Team** | mode menu | **Agent** builds and edits files, **Ask** only answers, **Team** lets several AIs share the work: a planner, builders and a reviewer, each on the model you choose. |
+| **Websites** | Agent mode | Describe a site and it's planned and built one section at a time, with a live preview. The footer gets a small "Made with Glazecode" link; turn it off in Settings → Building, or just delete the line. |
 | **Your own agents** | Settings → Agents | Give an agent a name, instructions and its own model, then pick it from the mode menu. |
 | **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, plus `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
 | **GitHub** | sidebar | Like GitHub Desktop, built in: sign in, publish a project as a private or public repository, and push your changes with one click. Git doesn't have to be installed. Secrets such as `.env` are never uploaded. |

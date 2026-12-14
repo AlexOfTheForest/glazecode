@@ -488,6 +488,11 @@
           "default": true,
           "description": "After the AI writes files, run the project, collect errors (editor, dev server, browser console) and let the AI fix them, up to 3 times."
         },
+        "glazecode.agent.creditLink": {
+          "type": "boolean",
+          "default": true,
+          "description": "Add a small \"Made with Glazecode\" link to the footer of websites the Agent builds. Turn it off here, or delete the line from the footer yourself."
+        },
         "glazecode.agent.stepByStep": {
           "type": "string",
           "enum": [
