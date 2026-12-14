@@ -19,6 +19,8 @@
   box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5) !important;
 }
 .monaco-workbench .monaco-menu .monaco-action-bar.vertical .action-menu-item { border-radius: 4px; margin: 0 4px; }
+/* the ☰ menu always opens on the left, so its sub-menus open to the right: keep a small gap instead of overlapping */
+.monaco-workbench .menubar-menu-items-holder .monaco-submenu { margin-left: 9px; }
 
 .monaco-editor .suggest-widget,
 .monaco-editor .suggest-details,
@@ -103,18 +105,27 @@
   border: 1px solid #2a2724; border-radius: 10px;
 }
 /* The sidebar holds the ☰ menu, and clipping the whole card would cut its sub-menus off at the edge.
-   So the sidebar card is a rounded layer behind it, and only the views below its header are clipped. */
+   So the sidebar itself is not clipped and gets no layer of its own (the chat and GitHub views are drawn
+   above it by the editor, and the menu must be able to cover the editor): its header paints the rounded
+   top of the card and the views below are clipped to the rounded bottom. */
 .monaco-workbench .part.sidebar {
-  clip-path: none; isolation: isolate; z-index: 2;
-  background-color: transparent !important;
+  --gc-c: var(--vscode-sideBar-background);
+  clip-path: none; background-color: transparent !important;
 }
-.monaco-workbench .part.sidebar::before {
-  content: ''; position: absolute; z-index: -1; pointer-events: none;
-  top: var(--gc-t); right: var(--gc-r); bottom: var(--gc-b); left: var(--gc-l);
-  border-radius: 10px; background-color: var(--vscode-sideBar-background);
+.monaco-workbench .part.sidebar > :first-child {
+  background:
+    radial-gradient(circle at 10px 10px, var(--gc-c) 9.5px, transparent 10px) var(--gc-l) var(--gc-t) / 20px 20px no-repeat,
+    radial-gradient(circle at 10px 10px, var(--gc-c) 9.5px, transparent 10px) right var(--gc-r) top var(--gc-t) / 20px 20px no-repeat,
+    linear-gradient(var(--gc-c), var(--gc-c)) calc(var(--gc-l) + 10px) var(--gc-t) / calc(100% - var(--gc-l) - var(--gc-r) - 20px) 100% no-repeat,
+    linear-gradient(var(--gc-c), var(--gc-c)) var(--gc-l) calc(var(--gc-t) + 10px) / calc(100% - var(--gc-l) - var(--gc-r)) 100% no-repeat !important;
 }
-.monaco-workbench .part.sidebar > .title { background-color: transparent !important; }
-.monaco-workbench .part.sidebar > .content { clip-path: inset(0 var(--gc-r) var(--gc-b) var(--gc-l) round 0 0 10px 10px); }
+.monaco-workbench .part.sidebar > :not(:first-child):not(.content) {
+  background: linear-gradient(var(--gc-c), var(--gc-c)) var(--gc-l) 0 / calc(100% - var(--gc-l) - var(--gc-r)) 100% no-repeat !important;
+}
+.monaco-workbench .part.sidebar > .content {
+  background-color: var(--gc-c);
+  clip-path: inset(0 var(--gc-r) var(--gc-b) var(--gc-l) round 0 0 10px 10px);
+}
 
 /* Title bar: wordmark, quiet icons, search as a pill */
 .monaco-workbench .part.titlebar > .titlebar-container > .titlebar-left::after {
