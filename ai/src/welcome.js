@@ -123,10 +123,20 @@ function writeLocale(locale) {
   if (/"locale"\s*:\s*"[^"]*"/.test(text)) text = text.replace(/"locale"\s*:\s*"[^"]*"/, () => line);
   else {
     const body = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}')).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    text = text.replace('{', () => (body.trim() ? `{\n\t${line},` : `{\n\t${line}`));
+    const at = text.indexOf('{') + 1; // the line goes right after the opening brace
+    text = text.slice(0, at) + (body.trim() ? `\n\t${line},` : `\n\t${line}`) + text.slice(at);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
+}
+
+/**
+ * Runs a program 2 seconds from now, from a small helper that outlives this window. The helper is
+ * Glazecode's own runtime in Node mode, so no shell is involved.
+ */
+const LATER = "const e = { ...process.env }; delete e.ELECTRON_RUN_AS_NODE; setTimeout(() => require('child_process').spawn(process.argv[1], JSON.parse(process.argv[2]), { detached: true, stdio: 'ignore', env: e }).unref(), 2000);";
+function later(runtime, program, args) {
+  spawn(runtime, ['-e', LATER, program, JSON.stringify(args)], { detached: true, stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).unref();
 }
 
 /** Start a fresh Glazecode once this one has closed, then close this one. */
@@ -135,9 +145,9 @@ function relaunch() {
   if (process.platform === 'win32' && /\.exe$/i.test(exe)) {
     spawn('cmd.exe', ['/d', '/c', `ping -n 3 127.0.0.1 >nul & start "" "${exe}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } else if (process.platform === 'darwin' && exe.includes('.app/')) {
-    spawn('/bin/sh', ['-c', 'sleep 2; open -n "$0"', exe.slice(0, exe.indexOf('.app/') + 4)], { detached: true, stdio: 'ignore' }).unref();
+    later(exe, '/usr/bin/open', ['-n', exe.slice(0, exe.indexOf('.app/') + 4)]);
   } else if (process.platform === 'linux') {
-    spawn('/bin/sh', ['-c', 'sleep 2; "$0" >/dev/null 2>&1 &', exe], { detached: true, stdio: 'ignore' }).unref();
+    later(exe, exe, []);
   }
   setTimeout(() => vscode.commands.executeCommand('workbench.action.quit'), 300);
 }

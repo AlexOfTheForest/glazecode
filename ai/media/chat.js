@@ -101,7 +101,7 @@
   let current = null; // {el, raw}
   const fstate = new Map(); // `${runId}|${path}` -> {status, added, removed, isNew}
   const answers = new Map(); // runId -> {el, raw}
-  const blockPaths = new Map(); // runId -> {blockIndex: path} for blocks the host matched to a file
+  const blockPaths = new Map(); // runId -> Map(blockIndex -> path) for blocks the host matched to a file
   let modelName = '';
   let ctx = { editor: null, includeEditor: true, attachments: [] };
 
@@ -170,13 +170,13 @@
       rest = md.slice(think[0].length);
     }
     const parts = rest.split('```');
-    const bp = blockPaths.get(runId) || [];
+    const bp = blockPaths.get(runId) || new Map();
     parts.forEach((p, i) => {
       if (i % 2 === 1) {
         const nl = p.indexOf('\n');
         const lang = nl >= 0 ? p.slice(0, nl) : '';
         const body = nl >= 0 ? p.slice(nl + 1) : '';
-        const fp = filePathOf(lang) || bp[(i - 1) / 2];
+        const fp = filePathOf(lang) || bp.get((i - 1) / 2);
         html += fp ? fileChip(runId, fp, body, i === parts.length - 1) : codeBlock(lang, body, i === parts.length - 1);
       } else if (p.trim()) {
         html += `<div class="prose">${inline(p.replace(/^\n+|\n+$/g, ''))}</div>`;
@@ -616,7 +616,7 @@
         break;
       }
       case 'fileStart':
-        if (Number.isInteger(m.block)) { const bp = blockPaths.get(m.runId) || []; bp[m.block] = String(m.path); blockPaths.set(m.runId, bp); }
+        if (Number.isInteger(m.block)) { const bp = blockPaths.get(m.runId) || new Map(); bp.set(m.block, String(m.path)); blockPaths.set(m.runId, bp); }
         fstate.set(`${m.runId}|${m.path}`, { status: 'writing' }); rerender(m.runId); break;
       case 'repairFailed': {
         const a = answers.get(m.runId);

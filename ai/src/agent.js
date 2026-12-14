@@ -250,19 +250,20 @@ class AgentRun {
       if (!this.root) return null;
     }
     const full = files.safeJoin(this.root, rel);
-    const exists = fs.existsSync(full);
+    let onDisk = null;
+    try { onDisk = fs.readFileSync(full, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     // Changes not yet kept (e.g. an interrupted answer being continued) still diff against the older original.
     const pending = originals.has(full) && marks.has(full);
-    const original = pending ? originals.get(full) : (exists ? fs.readFileSync(full, 'utf8') : '');
-    if (!exists) { fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, '', { flag: 'a' }); }
+    const original = pending ? originals.get(full) : (onDisk ?? '');
+    if (onDisk === null) { fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, '', { flag: 'a' }); }
     originals.set(full, original);
     marks.delete(full);
     const uri = vscode.Uri.file(full);
     const doc = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false, preserveFocus: true });
-    const st = { rel, full, uri, doc, editor, original, isNew: !exists || (pending && original === ''), written: null, done: false, added: 0, removed: 0 };
+    const st = { rel, full, uri, doc, editor, original, isNew: onDisk === null || (pending && original === ''), written: null, done: false, added: 0, removed: 0 };
     this.files.set(rel, st);
-    this.opts.post({ type: 'fileStart', path: rel, isNew: !exists, block });
+    this.opts.post({ type: 'fileStart', path: rel, isNew: onDisk === null, block });
     return st;
   }
 
