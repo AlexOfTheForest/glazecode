@@ -272,6 +272,11 @@ async function status() {
 function findExe() {
   const local = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'ollama.exe') : null;
   if (local && fs.existsSync(local)) return local;
+  // apps started from the Dock or a menu often have a short PATH: look in the usual places too
+  const usual = process.platform === 'darwin'
+    ? ['/Applications/Ollama.app/Contents/Resources/ollama', path.join(os.homedir(), 'Applications/Ollama.app/Contents/Resources/ollama'), '/opt/homebrew/bin/ollama', '/usr/local/bin/ollama']
+    : process.platform === 'linux' ? ['/usr/local/bin/ollama', '/usr/bin/ollama', path.join(os.homedir(), '.local/bin/ollama')] : [];
+  for (const p of usual) if (fs.existsSync(p)) return p;
   for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
     const p = path.join(dir, process.platform === 'win32' ? 'ollama.exe' : 'ollama');
     if (dir && fs.existsSync(p)) return p;
@@ -333,7 +338,7 @@ async function checkSignature(file) {
 
 /** Download the official Ollama installer, verify its signature and install it for this Windows user. */
 async function install(onProgress, signal) {
-  if (process.platform !== 'win32') throw new Error('Automatic install is only available on Windows. Get Ollama from ollama.com.');
+  if (process.platform !== 'win32') throw new Error(process.platform === 'darwin' ? 'Get Ollama for Mac from ollama.com/download, open it once, then come back here.' : 'Install Ollama with: curl -fsSL https://ollama.com/install.sh | sh (see ollama.com/download), then come back here.');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glazecode-ollama-'));
   const file = path.join(dir, 'OllamaSetup.exe');
   try {

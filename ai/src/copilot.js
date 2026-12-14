@@ -31,6 +31,8 @@ const IDLE_MS = 10 * 60 * 1000;
 
 let context;
 function init(ctx) { context = ctx; }
+/** The pinned add-on packages are the Windows ones. */
+const supported = () => process.platform === 'win32';
 
 const home = () => path.join(context.globalStorageUri.fsPath, 'copilot');
 const dir = () => path.join(home(), SDK);
@@ -367,4 +369,4 @@ async function status() {
   return { installed: installed(), signedIn, pasted: !!(await context.secrets.get(TOKEN).catch(() => '')), sizeMB: DOWNLOAD_MB };
 }
 
-module.exports = { init, ID, USAGE_URL, DOWNLOAD_MB, PACKAGES, installed, install, download, uninstall, githubToken, storeToken, listModels, stream, stop, status, prompt, explain, untar, SignInNeeded };
+module.exports = { supported, init, ID, USAGE_URL, DOWNLOAD_MB, PACKAGES, installed, install, download, uninstall, githubToken, storeToken, listModels, stream, stop, status, prompt, explain, untar, SignInNeeded };

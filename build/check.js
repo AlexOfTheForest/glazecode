@@ -677,6 +677,44 @@ const server = http.createServer((req, res) => {
         ].every((r) => W.check(r));
         W.check(good) === '' && refused ? ok('stats server: takes the counts Glazecode sends, refuses anything else') : bad('stats server check');
       }
+      {
+        // Linux and macOS: the same rebranding on their folder layouts
+        const fake = (res, extra) => {
+          fs.mkdirSync(path.join(res, 'extensions'), { recursive: true });
+          fs.writeFileSync(path.join(res, 'product.json'), JSON.stringify({ nameShort: 'VSCodium', nameLong: 'VSCodium', applicationName: 'codium' }));
+          extra();
+        };
+        const linux = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-linux-'));
+        fake(path.join(linux, 'resources', 'app'), () => {
+          fs.writeFileSync(path.join(linux, 'codium'), 'ELF');
+          fs.mkdirSync(path.join(linux, 'bin'));
+          fs.writeFileSync(path.join(linux, 'bin', 'codium'), '#!/usr/bin/env sh\nELECTRON="$VSCODE_PATH/codium"\n');
+          fs.mkdirSync(path.join(linux, 'resources', 'app', 'resources', 'linux'), { recursive: true });
+          fs.writeFileSync(path.join(linux, 'resources', 'app', 'resources', 'linux', 'code.png'), 'old');
+        });
+        const mac = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-mac-')), 'Glazecode.app');
+        const macRes = path.join(mac, 'Contents', 'Resources', 'app');
+        fake(macRes, () => {
+          fs.mkdirSync(path.join(macRes, 'bin'));
+          fs.writeFileSync(path.join(macRes, 'bin', 'codium'), '#!/usr/bin/env bash\nELECTRON="$CONTENTS/MacOS/Electron"\n');
+        });
+        const { execFileSync } = require('child_process');
+        const patch = (dir) => execFileSync(process.execPath, [path.join(__dirname, 'patch-app.js'), dir, '9.9.9'], { encoding: 'utf8' });
+        patch(linux); patch(mac);
+        const lp = JSON.parse(fs.readFileSync(path.join(linux, 'resources', 'app', 'product.json'), 'utf8'));
+        const mp = JSON.parse(fs.readFileSync(path.join(macRes, 'product.json'), 'utf8'));
+        const linuxOk = lp.nameShort === 'Glazecode' && lp.glazecodeVersion === '9.9.9' && fs.existsSync(path.join(linux, 'glazecode')) && !fs.existsSync(path.join(linux, 'codium'))
+          && /\$VSCODE_PATH\/glazecode"/.test(fs.readFileSync(path.join(linux, 'bin', 'glazecode'), 'utf8')) && fs.existsSync(path.join(linux, 'resources', 'app', 'extensions', 'glazecode-core', 'package.json'))
+          && fs.readFileSync(path.join(linux, 'resources', 'app', 'resources', 'linux', 'code.png'), 'utf8') !== 'old';
+        const macOk = mp.nameShort === 'Glazecode' && fs.existsSync(path.join(macRes, 'bin', 'glazecode')) && fs.existsSync(path.join(macRes, 'extensions', 'glazecode-core', 'package.json'));
+        linuxOk && macOk ? ok('build: the Linux folder and the macOS app are rebranded like the Windows one') : bad(`build linux/mac: ${linuxOk} ${macOk}`);
+        const U = require(path.join(ai, 'src', 'updater.js'));
+        const A = (...n) => n.map((name) => ({ name }));
+        const win = A('Glazecode-Setup-x64-1.0.0.exe', 'Glazecode-win32-x64-1.0.0-portable.zip', 'SHA256SUMS.txt');
+        const all = [...win, ...A('Glazecode-darwin-arm64-1.0.0.dmg', 'Glazecode-darwin-x64-1.0.0.dmg', 'Glazecode-linux-x64-1.0.0.tar.gz')];
+        U.ready(win, true, 'win32') && !U.ready(win, false, 'darwin', 'arm64') && U.ready(all, false, 'darwin', 'arm64') && !U.ready(A('Glazecode-darwin-x64-1.0.0.dmg'), false, 'darwin', 'arm64') && !U.ready(win, false, 'linux') && U.ready(all, false, 'linux')
+          ? ok('updater: a new version is offered on each system only once its own download is there') : bad('updater per system');
+      }
       const H = require(path.join(ai, 'src', 'hints.js'));
       /does not exist/.test(H.hint('Failed to resolve import "./components/Menu" from "src/App.jsx"'))
         && /not installed/.test(H.hint('Failed to resolve import "axios" from "src/App.jsx"'))

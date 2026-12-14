@@ -134,6 +134,10 @@ function relaunch() {
   const exe = process.execPath;
   if (process.platform === 'win32' && /\.exe$/i.test(exe)) {
     spawn('cmd.exe', ['/d', '/c', `ping -n 3 127.0.0.1 >nul & start "" "${exe}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } else if (process.platform === 'darwin' && exe.includes('.app/')) {
+    spawn('/bin/sh', ['-c', 'sleep 2; open -n "$0"', exe.slice(0, exe.indexOf('.app/') + 4)], { detached: true, stdio: 'ignore' }).unref();
+  } else if (process.platform === 'linux') {
+    spawn('/bin/sh', ['-c', 'sleep 2; "$0" >/dev/null 2>&1 &', exe], { detached: true, stdio: 'ignore' }).unref();
   }
   setTimeout(() => vscode.commands.executeCommand('workbench.action.quit'), 300);
 }

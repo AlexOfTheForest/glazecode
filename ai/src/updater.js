@@ -47,10 +47,12 @@ function newer(a, b) {
  * A release is announced only once its files are attached: the build adds them a while after the
  * release is published. Before that, Update would have nothing to install.
  */
-function ready(assets, selfInstall) {
+function ready(assets, selfInstall, platform = process.platform, arch = process.arch) {
   const names = (assets || []).map((a) => a.name);
+  if (platform === 'darwin') return names.some((n) => n.endsWith('.dmg') && n.includes(`-darwin-${arch === 'arm64' ? 'arm64' : 'x64'}-`));
+  if (platform === 'linux') return names.some((n) => /-linux-x64-.*\.(tar\.gz|deb)$/i.test(n));
   const setup = names.some((n) => /Setup-x64-.*\.exe$/i.test(n));
-  return selfInstall ? setup && names.includes('SHA256SUMS.txt') : setup || names.some((n) => /\.zip$/i.test(n));
+  return selfInstall ? setup && names.includes('SHA256SUMS.txt') : setup || names.some((n) => /win32-.*\.zip$/i.test(n));
 }
 
 async function getJson(url, purpose) {

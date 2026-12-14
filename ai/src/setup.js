@@ -95,7 +95,7 @@ async function configureModel() {
 async function askKey(baseUrl, prompt) {
   const key = await vscode.window.showInputBox({
     title: `API key for ${baseUrl}`,
-    prompt: prompt || 'Stored in Windows Credential Manager, never in settings or logs. Leave empty to remove.',
+    prompt: prompt || `Stored in ${process.platform === 'darwin' ? 'the macOS Keychain' : process.platform === 'linux' ? 'your system keyring' : 'Windows Credential Manager'}, never in settings or logs. Leave empty to remove.`,
     password: true,
     ignoreFocusOut: true,
     placeHolder: 'Paste your API token',

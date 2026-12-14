@@ -1,5 +1,5 @@
-// Rebrands an extracted VSCodium (Windows) folder into Glazecode.
-// Usage: node build/patch-app.js <appDir>
+// Rebrands an extracted VSCodium folder into Glazecode: the Windows or Linux folder, or the macOS .app.
+// Usage: node build/patch-app.js <appDir> [version]
 // Everything it changes is listed here, so the build is easy to audit.
 const fs = require('fs');
 const path = require('path');
@@ -8,7 +8,8 @@ const crypto = require('crypto');
 const root = path.resolve(__dirname, '..');
 const appDir = path.resolve(process.argv[2] || '');
 const brand = JSON.parse(fs.readFileSync(path.join(root, 'brand.json'), 'utf8'));
-const res = path.join(appDir, 'resources', 'app');
+const mac = fs.existsSync(path.join(appDir, 'Contents', 'Resources', 'app'));
+const res = mac ? path.join(appDir, 'Contents', 'Resources', 'app') : path.join(appDir, 'resources', 'app');
 if (!fs.existsSync(path.join(res, 'product.json'))) throw new Error(`Not a VSCodium folder: ${appDir}`);
 
 const step = (msg) => console.log(`  • ${msg}`);
@@ -120,6 +121,14 @@ step('built-in extension glazecode-core installed');
 
 // 4. Branding assets: icons, tiles, empty-editor watermark
 const assets = path.join(root, 'build', 'assets');
+const linuxIcon = path.join(res, 'resources', 'linux', 'code.png');
+if (fs.existsSync(linuxIcon)) fs.copyFileSync(path.join(assets, 'icon_512.png'), linuxIcon);
+const icns = path.join(assets, 'icon.icns'); // made by build-mac.sh
+if (mac && fs.existsSync(icns)) {
+  for (const f of fs.readdirSync(path.join(appDir, 'Contents', 'Resources')).filter((x) => x.endsWith('.icns') && !/^(file|document)/i.test(x))) {
+    fs.copyFileSync(icns, path.join(appDir, 'Contents', 'Resources', f));
+  }
+}
 const win32Res = path.join(res, 'resources', 'win32');
 if (fs.existsSync(win32Res)) {
   fs.copyFileSync(path.join(assets, 'icon.ico'), path.join(win32Res, 'code.ico'));
@@ -136,7 +145,7 @@ if (fs.existsSync(mediaDir)) {
 }
 // title-bar / about-dialog app icon
 for (const rel of [['out', 'media', 'code-icon.svg'], ['out', 'vs', 'workbench', 'browser', 'media', 'code-icon.svg']]) {
-  const target = path.join(appDir, 'resources', 'app', ...rel);
+  const target = path.join(res, ...rel);
   if (fs.existsSync(target)) fs.copyFileSync(path.join(__dirname, '..', 'ai', 'media', 'logo.svg'), target);
 }
 step('icons and watermark replaced');
@@ -171,13 +180,16 @@ const newExe = `${brand.nameShort}.exe`;
 if (oldExe !== newExe && fs.existsSync(path.join(appDir, oldExe))) {
   fs.renameSync(path.join(appDir, oldExe), path.join(appDir, newExe));
 }
+if (!mac && oldApp !== brand.applicationName && fs.existsSync(path.join(appDir, oldApp)) && !fs.existsSync(path.join(appDir, newExe))) {
+  fs.renameSync(path.join(appDir, oldApp), path.join(appDir, brand.applicationName));
+}
 const oldManifest = fs.readdirSync(appDir).find((f) => f.endsWith('.VisualElementsManifest.xml'));
 if (oldManifest) {
   const m = fs.readFileSync(path.join(appDir, oldManifest), 'utf8').split(oldExe).join(newExe);
   fs.rmSync(path.join(appDir, oldManifest));
   fs.writeFileSync(path.join(appDir, `${brand.nameShort}.VisualElementsManifest.xml`), m);
 }
-const binDir = path.join(appDir, 'bin');
+const binDir = mac ? path.join(res, 'bin') : path.join(appDir, 'bin');
 if (fs.existsSync(binDir)) {
   for (const f of fs.readdirSync(binDir)) {
     const p = path.join(binDir, f);
@@ -185,13 +197,13 @@ if (fs.existsSync(binDir)) {
     const renamed = f.startsWith(oldApp) ? brand.applicationName + f.slice(oldApp.length) : f;
     if (ext === '' || ext === '.cmd' || ext === '.sh') {
       // text launcher scripts: point them at the renamed exe
-      const txt = fs.readFileSync(p, 'utf8').split(oldExe).join(newExe);
+      const txt = fs.readFileSync(p, 'utf8').split(oldExe).join(newExe).split(`$VSCODE_PATH/${oldApp}"`).join(`$VSCODE_PATH/${brand.applicationName}"`);
       fs.rmSync(p);
-      fs.writeFileSync(path.join(binDir, renamed), txt);
+      fs.writeFileSync(path.join(binDir, renamed), txt, { mode: 0o755 });
     } else if (renamed !== f) {
       fs.renameSync(p, path.join(binDir, renamed)); // binaries (e.g. tunnel): rename only
     }
   }
 }
-step(`${oldExe} → ${newExe}, CLI → bin\\${brand.applicationName}.cmd`);
+step(`program and command line renamed to ${brand.applicationName}`);
 console.log('Patched OK');

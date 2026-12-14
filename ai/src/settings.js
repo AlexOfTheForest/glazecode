@@ -433,6 +433,10 @@ async function connectCopilot(context) {
   const signal = copilotAbort.signal;
   pushState(context);
   try {
+    if (!copilot.supported()) {
+      vscode.window.showInformationMessage('GitHub Copilot works in the Windows version of Glazecode for now. On this computer, connect a model on this PC (Ollama) or another provider.');
+      return say({ cancelled: true });
+    }
     if (!copilot.installed()) {
       const go = await vscode.window.showInformationMessage(
         `GitHub Copilot runs through GitHub's official Copilot add-on. Glazecode downloads it once (${copilot.DOWNLOAD_MB} MB, about 230 MB on disk) from the npm registry and checks every file against its published checksum.`,

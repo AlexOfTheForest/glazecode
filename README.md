@@ -66,6 +66,19 @@ gh attestation verify .\Glazecode-Setup-x64-0.1.0.exe --repo AlexOfTheForest/gla
 
 If Windows shows *"Windows protected your PC"*, that's because the download is new and not yet code-signed, not because something is wrong. Details in [SECURITY.md](SECURITY.md#about-the-windows-smartscreen-warning).
 
+## Install (macOS)
+
+1. Download **`Glazecode-darwin-arm64-<version>.dmg`** for Apple Silicon (M1 and later) or **`Glazecode-darwin-x64-<version>.dmg`** for Intel Macs from [Releases](../../releases/latest).
+2. Open it and drag **Glazecode** into **Applications**.
+3. The first time only: Glazecode isn't signed with a paid Apple developer account yet, so macOS won't open it with a double-click. Open it once from **System Settings → Privacy & Security → Open Anyway** (on macOS 14 and older, right-click Glazecode in Applications and choose **Open**). After that it opens normally.
+
+## Install (Linux, x64)
+
+- **Ubuntu, Debian, Mint:** download **`glazecode_<version>_amd64.deb`** and install it with `sudo apt install ./glazecode_<version>_amd64.deb`. Glazecode then appears in your app menu, and `glazecode` works in a terminal.
+- **Any other distribution:** download **`Glazecode-linux-x64-<version>.tar.gz`**, unpack it anywhere and run `./Glazecode/glazecode`.
+
+On macOS and Linux, the **Update** button opens the release page so you can download the new version. GitHub Copilot works only in the Windows version for now; everything else works the same, including models on your own computer with [Ollama](https://ollama.com/download).
+
 ## Updates
 
 Glazecode checks for a new version a few seconds after every start. When one is out, you see it right away: a **New version available** strip with an **Update** button at the top of the chat, a badge on the chat icon, an **Update to x.y.z** button at the left of the status bar, and a card on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. Nothing installs without your click, and you can turn update checks and notices off in Settings → App → **Check for updates and show them**.
@@ -173,7 +186,7 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 **Code signing (optional):** add the repository secrets `SIGN_CERT_PFX_BASE64` and `SIGN_CERT_PASSWORD`, and releases are signed automatically. That removes the SmartScreen warning over time. Free options for open-source projects include [SignPath Foundation](https://signpath.org).
 
-**Releasing:** bump `version` in `brand.json`, then push a tag such as `v0.2.0`. GitHub Actions builds the installer, portable zip and `SHA256SUMS.txt`, attests their provenance, and publishes a Release. Everyone sees it the next time they open Glazecode (or within 6 hours if it's already open).
+**Releasing:** bump `version` in `brand.json`, then push a tag such as `v0.2.0`. GitHub Actions builds the Windows installer and portable zip, the macOS disk images, the Linux `.deb` and `.tar.gz`, and one `SHA256SUMS.txt`, attests their provenance, and publishes a Release. Everyone sees it the next time they open Glazecode (or within 6 hours if it's already open).
 
 **Renaming:** the product name, data folder, GitHub repo and installer ID all come from `brand.json`.
 
@@ -183,7 +196,7 @@ Each of these has an [open issue](../../issues). Comment on one if you'd like to
 
 - [ ] Codebase indexing with a local embedding model
 - [ ] Glazecode Light theme
-- [ ] macOS and Linux builds
+- [x] macOS and Linux builds
 - [ ] Build from Code - OSS source for deeper UI changes
 - [ ] `winget install glazecode`
 
