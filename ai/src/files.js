@@ -13,6 +13,7 @@ const BASE_RULES = [
   '2) Then output each file as a fenced code block whose info string is the language and the relative path, e.g. ```html index.html  or  ```jsx src/App.jsx. Always the COMPLETE file content, never "..." or placeholders.',
   '3) After the files, give at most 3 short lines on what you did and what to try next. Do not explain the code line by line and do not repeat file contents.',
   'Never use absolute paths or "..". Only label code blocks with a path for files you want written.',
+  'Never write a note such as "(wrote src/App.jsx)" or "rest unchanged" instead of a file: every file you create or change is written out in full.',
   'Plain websites (no framework asked for) must run by opening index.html, with relative links to style.css / script.js.',
 ];
 const VITE_RULES = [
@@ -32,6 +33,25 @@ const CDN_RULES = [
 ];
 /** Instructions appended to every chat system prompt (visible in the traffic log). */
 const fileRules = (npm) => [...BASE_RULES, ...(npm ? VITE_RULES : CDN_RULES)].join('\n');
+
+/**
+ * Sent with website work only. Models drift to the same few defaults (one font, a purple gradient, a centred
+ * hero over three icon cards, filler slogans); naming those defaults and what to do instead helps small models most.
+ */
+const designRules = (year = new Date().getFullYear()) => [
+  'Website design: the result should look like a small studio designed it for this business, not like a generated template.',
+  '- Follow the design direction: only its colours and fonts, defined once (as CSS variables or Tailwind theme values) and used everywhere.',
+  '- Fonts: load the chosen Google Fonts with a <link> in index.html unless they are already loaded. Never Inter, Roboto, Arial, Open Sans, Lato, Poppins or plain system fonts. Strong size contrast: hero heading about clamp(2.6rem, 6vw, 5rem) with tight line-height, body 17-18px with line-height 1.6, text lines at most 65ch wide.',
+  '- Colour: one dominant colour plus one sharp accent, text contrast at least 4.5:1. No purple-to-blue gradients, no neon, no glow, no gradient text, no glassmorphism. Don\'t fall back to cream with terracotta or near-black with one neon colour either; take the colours from the business.',
+  '- Layout: a container of about 1120px, generous space (96-128px between sections on desktop, 64px on phones). Avoid the stock page: centred hero, small pill badge, two buttons and three identical icon cards. Mix layouts instead: a split hero with text on one side and a visual on the other, alternating rows, a list with dividers, an uneven grid, one large quote. Not everything centred.',
+  '- Pictures: never use <img> with files or URLs that don\'t exist, and no stock photo links. Make visuals with CSS (shapes, layered gradients, subtle patterns) or simple inline SVG drawn for this business. Icons are small inline SVG line icons, not emoji.',
+  '- Components: buttons with real padding and visible hover and focus states. Vary radius and shadow by importance instead of identical cards everywhere; never cards inside cards. Services are a designed grid or rows, never a plain bullet list.',
+  '- Motion: at most one staggered fade-in when the page loads, plus hover transitions. No bouncing, no numbers counting up. Respect prefers-reduced-motion.',
+  '- Content: real, specific text for this business in the user\'s language: each service with one useful sentence, opening hours, an address and phone number clearly marked as examples, a contact form with labels. No lorem ipsum, no "Welcome to …", no empty slogans or marketing words ("Elevate", "Unlock", "cutting-edge", "seamless"), no invented statistics or reviews. Buttons say what they do ("Book an appointment"), not "Get started" or "Learn more".',
+  '- Also avoid these generated-looking habits: tiny letter-spaced capital labels above every heading, an arrow on every link, emoji in headings, 01/02/03 markers when there is no real order.',
+  '- Phones: the header collapses into a menu button that opens and closes, grids become one column, nothing is wider than the screen.',
+  `- Footer: © ${year} and the business name.`,
+].join('\n');
 const FILE_RULES = fileRules(false);
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.cache', '.venv', '__pycache__']);
@@ -93,6 +113,12 @@ function codeBlocks(md) {
     const only = b.content.trim();
     if (!only.includes('\n') && labelOf(only) && !b.file) { pending = labelOf(only); continue; }
     if (!b.file) b.file = (!before && pending) || labelOf(before.split('\n').pop()) || '';
+    // the path as the first line inside the block: ```jsx\nsrc/App.jsx\nimport …
+    if (!b.file) {
+      const nl = b.content.indexOf('\n');
+      const first = labelOf(nl < 0 ? '' : b.content.slice(0, nl).replace(/^\s*(\/\/|#|<!--|\/\*)\s*/, '').replace(/\s*(-->|\*\/)\s*$/, ''));
+      if (first && first.includes('/') || /^\w[\w.-]*\.(html?|css|jsx?|tsx?|json|md)$/i.test(first)) { b.file = first; b.content = b.content.slice(nl + 1); }
+    }
     pending = '';
     out.push(b);
   }
@@ -103,6 +129,21 @@ function codeBlocks(md) {
  * Files proposed in an answer. Uses explicit paths; if the model gave none, falls back to
  * index.html / style.css / script.js when there is exactly one block of that language.
  */
+/**
+ * An earlier answer without the files it wrote: they are on disk and their current content is sent with the
+ * project anyway. Sending both would fill a small model's context twice over, and Ollama then drops the oldest
+ * text, which is the instructions.
+ */
+function withoutWrittenFiles(md) {
+  const written = new Set(extractFiles(md).map((x) => x.path));
+  if (!written.size) return md;
+  return md.replace(/```([^\n`]*)\n[\s\S]*?\n?```/g, (block, info) => {
+    const file = parseInfo(info).file;
+    // dropped without a note: small models copy a note like "(wrote App.jsx)" instead of writing the file
+    return file && written.has(normalize(file)) ? '' : block;
+  }).replace(/\n{3,}/g, '\n\n');
+}
+
 function extractFiles(md) {
   const blocks = codeBlocks(md);
   let files = blocks.filter((b) => b.file).map((b) => ({ path: normalize(b.file), content: b.content }));
@@ -135,13 +176,13 @@ function safeJoin(root, rel) {
 
 const TEXT_EXT = /\.(html?|css|scss|jsx?|tsx?|mjs|cjs|json|md|vue|svelte|py|txt)$/i;
 /** The project's text files as labelled code blocks (within a character budget), so the model sees what's on disk. */
-function projectSnapshot(root, budget = 24000) {
+function projectSnapshot(root, budget = 24000, only = null) {
   const fs = require('fs');
   const list = listProject(root, 150);
   let text = '';
   const skipped = [];
   for (const rel of list) {
-    if (!TEXT_EXT.test(rel) || /(^|\/)package-lock\.json$/.test(rel)) { skipped.push(rel); continue; }
+    if (!TEXT_EXT.test(rel) || /(^|\/)package-lock\.json$/.test(rel) || (only && !only.includes(rel))) { skipped.push(rel); continue; }
     let t;
     try { t = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { continue; }
     const block = `\`\`\`${path.extname(rel).slice(1)} ${rel}\n${t.replace(/\n$/, '')}\n\`\`\`\n`;
@@ -151,4 +192,4 @@ function projectSnapshot(root, budget = 24000) {
   return { text, list, skipped };
 }
 
-module.exports = { projectSnapshot, fileRules, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, normalize, safeJoin };
+module.exports = { projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, normalize, safeJoin };

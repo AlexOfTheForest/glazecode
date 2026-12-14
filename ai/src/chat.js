@@ -17,6 +17,7 @@ const devserver = require('./devserver');
 const project = require('./project');
 const chats = require('./chats');
 const planner = require('./plan');
+const website = require('./website');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
@@ -322,7 +323,21 @@ class ChatViewProvider {
 
   /** What the model sees: compacted messages are replaced by their summary. */
   apiMessages() {
-    return this.messages.filter((x) => !x.compacted).map(({ role, content }) => ({ role, content }));
+    let live = this.messages.filter((x) => !x.compacted);
+    // In a running plan the model sees the plan and the current step, not the earlier steps' answers: the plan
+    // marks them done and their files are on disk. Small models otherwise copy the shape of old answers.
+    const current = live.map((x) => x.kind).lastIndexOf('step');
+    const planAt = live.map((x) => x.kind).lastIndexOf('plan');
+    if (this.plan && this.plan.state === 'running' && current > planAt && planAt >= 0) live = [...live.slice(0, planAt + 1), ...live.slice(current)];
+    // The newest answer stays whole (a cut-off file has to be continued); older ones drop the files they wrote.
+    const newest = live.map((x) => x.role).lastIndexOf('assistant');
+    const newestUser = live.map((x) => x.role).lastIndexOf('user');
+    const slim = !!this.root() && this.currentMode().base !== 'ask';
+    return live.map(({ role, content, kind, display }, i) => {
+      // an earlier step's long instruction becomes its title: the current step repeats the plan anyway
+      if (role === 'user' && kind === 'step' && i !== newestUser && display) return { role, content: display };
+      return { role, content: slim && role === 'assistant' && i !== newest ? files.withoutWrittenFiles(content) : content };
+    });
   }
 
   /** /compact: replace the chat so far with a short summary, so long chats fit small models again. */
@@ -475,6 +490,13 @@ class ChatViewProvider {
     return dir;
   }
 
+  /** Building or changing a website? Then the design rules come along (they cost tokens, so not for other work). */
+  websiteWork(snap) {
+    if (this.plan && this.plan.web) return true;
+    if (planner.isWebsite(this.lastUserText())) return true;
+    return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !snap.list.some((f) => /\.(py|go|rs|java|cs)$/i.test(f));
+  }
+
   canRun() {
     return vscode.workspace.isTrusted && vscode.workspace.getConfiguration('glazecode').get('agent.autoRun', true) && !!devserver.npmAvailable();
   }
@@ -621,6 +643,7 @@ class ChatViewProvider {
 
   /** Ask the model for a short plan, then build it one step at a time. */
   async makePlan(goal) {
+    if (planner.isWebsite(goal) && !this.currentMode().team) return this.makeWebsitePlan(goal);
     this.plan = { goal, steps: [], index: -1, state: 'planning' };
     this.post({ type: 'planStart' });
     const ctl = new AbortController();
@@ -666,6 +689,59 @@ class ChatViewProvider {
     await this.runStep(0);
   }
 
+  /** A new website: the model writes a short design brief, then we lay out the steps (see website.js). */
+  async makeWebsitePlan(goal) {
+    this.plan = { goal, web: true, steps: [], index: -1, state: 'planning' };
+    this.post({ type: 'planStart' });
+    const ctl = new AbortController();
+    this.busy = ctl;
+    const sug = { ...website.briefPrompt(Math.random, website.language(goal)), goal };
+    let text = '';
+    let failed = null;
+    try {
+      for await (const d of providers.streamChat({ system: sug.prompt, messages: [{ role: 'user', content: goal }], purpose: 'design brief', maxTokens: 500, signal: ctl.signal })) {
+        text += d;
+        this.post({ type: 'planDelta', text: stripThink(text) });
+      }
+    } catch (e) { failed = e; }
+    this.busy = null;
+    if (failed && failed.name === 'AbortError') {
+      this.plan = null;
+      this.lastOutcome = 'stopped';
+      this.post({ type: 'planCancel' });
+      this.save();
+      return;
+    }
+    // Even without a usable brief (server error, odd reply) the site gets a look: parseBrief fills the gaps.
+    const brief = website.parseBrief(stripThink(text), sug);
+    // small models often start with "Welcome to …" or "Your health, our priority": then a few options, the first good one
+    if (!brief.headline && !failed) {
+      let options = '';
+      try {
+        for await (const d of providers.streamChat({ system: website.headlinePrompt(brief, goal), messages: [{ role: 'user', content: goal }], purpose: 'headline', maxTokens: 120 })) options += d;
+      } catch { /* the hero step writes its own then */ }
+      brief.headline = website.pickHeadline(stripThink(options));
+    }
+    const list = website.steps(brief);
+    const vite = this.canRun();
+    {
+      const root = this.ensureRoot(goal);
+      const title = (brief.name || brief.business.split(/[,.(–-]/)[0] || path.basename(root)).trim().slice(0, 60);
+      for (const [rel, content] of Object.entries(website.scaffold(brief, { title, vite, lang: website.LANG_CODE[website.language(goal)] || 'en' }))) {
+        const full = path.join(root, rel);
+        if (fsp.existsSync(full)) continue;
+        fsp.mkdirSync(path.dirname(full), { recursive: true });
+        fsp.writeFileSync(full, content);
+      }
+    }
+    this.plan = { goal, web: true, vite, brief, steps: list.map((s) => ({ text: s.title, kind: s.kind, variant: s.variant, status: 'todo' })), index: 0, state: 'running' };
+    this.messages.push({ role: 'assistant', content: `Design brief:\n${website.briefText(brief)}\n\nPlan:\n${list.map((s, i) => `${i + 1}. ${s.title}`).join('\n')}`, kind: 'plan' });
+    this.post({ type: 'notice', text: `Design: ${brief.mood ? `${brief.mood} · ` : ''}${brief.fonts.head} + ${brief.fonts.body} · ${brief.colours.primary} on ${brief.colours.background}${failed ? ' (the brief failed, so Glazecode picked a look)' : ''}`, design: { name: brief.name || '', colours: brief.colours, sections: list.slice(2, -1).map((s) => s.title) } });
+    this.save();
+    this.postPlan();
+    await this.runStep(0);
+  }
+
   async runStep(i) {
     const p = this.plan;
     const texts = p.steps.map((s) => s.text);
@@ -675,7 +751,9 @@ class ChatViewProvider {
     this.postPlan();
     const display = planner.stepLabel(texts, i);
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
-    this.messages.push({ role: 'user', content: planner.stepPrompt(p.goal, texts, i), display, kind: 'step' });
+    this.messages.push({ role: 'user', content: p.brief
+      ? website.stepPrompt(p.goal, p.brief, p.steps.map((s) => ({ title: s.text, kind: s.kind, variant: s.variant })), i, { vite: p.vite })
+      : planner.stepPrompt(p.goal, texts, i), display, kind: 'step' });
     this.post({ type: 'user', text: display, kind: 'step' });
     this.save();
     this.repairAttempt = 0;
@@ -784,6 +862,7 @@ class ChatViewProvider {
       getRoot: async () => this.ensureRoot(this.lastUserText()),
       peekRoot: () => this.root(),
       hints: this.hintFiles(),
+      repair: (rel, code) => (this.websiteWork(snap) ? website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p))) : code),
       post: (msg) => {
         this.post({ ...msg, runId });
         if (msg.type === 'fileDone' && /\.html?$/i.test(msg.path)) this.autoPreview(run, msg.path);
@@ -792,7 +871,10 @@ class ChatViewProvider {
     run.id = runId;
     this.runs.set(runId, run);
     const projectRoot = this.root();
-    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000)) : null;
+    // A website step only needs the look, the page and the part before it; the rest is listed by name.
+    const p = this.plan;
+    const only = p && p.brief && p.state === 'running' && p.steps[p.index] ? website.stepFiles(p.steps.map((s) => ({ kind: s.kind })), p.index, p.vite) : null;
+    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only) : null;
     const projectInfo = snap
       ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}`
       : ask ? 'No project folder is open.' : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
@@ -803,7 +885,7 @@ class ChatViewProvider {
       for await (const d of providers.streamChat({
         model: target.model,
         server: target.server,
-        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun())}${own}\n\n${projectInfo}`,
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun())}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${own}\n\n${projectInfo}`,
         messages: this.apiMessages(),
         purpose: 'chat',
         signal: ctl.signal,
@@ -858,7 +940,8 @@ class ChatViewProvider {
     if (stopped || !run.root) return;
     await this.autoPreview(run, null, { final: true });
     // In the middle of a plan, later steps still add missing pieces: check for errors after the last step.
-    const midPlan = this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1;
+    // A website's steps each finish a part of the page, so a broken part is fixed before the next one builds on it.
+    const midPlan = this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1 && !this.plan.web;
     if ((changed.length || this.repairAttempt) && !midPlan) await this.verify(run);
   }
 
@@ -903,6 +986,17 @@ class ChatViewProvider {
     errs.push(...devserver.errorsSince(root, since).map((e) => `Dev server: ${e}`));
     if (!errs.length && load === 'empty' && files.listProject(root, 150).some((x) => /\.(jsx|tsx|vue|svelte)$/.test(x))) {
       errs.push('The page loads but shows nothing (blank page): the app probably crashes or never renders.');
+    }
+    // a website step: also what a visitor would notice at once (a greeting as the headline, lorem ipsum)
+    if (this.plan && this.plan.web) {
+      const dir = run.root && path.join(run.root, 'src', 'components');
+      const others = {};
+      if (dir && fsp.existsSync(dir)) for (const n of fsp.readdirSync(dir)) if (/\.[jt]sx$/.test(n)) others[`src/components/${n}`] = fsp.readFileSync(path.join(dir, n), 'utf8');
+      for (const st of run.files.values()) {
+        if (!fsp.existsSync(st.full)) continue;
+        const code = fsp.readFileSync(st.full, 'utf8');
+        errs.push(...website.lint(st.rel, code), ...website.lintHeadings(st.rel, code, others));
+      }
     }
     return [...new Set(errs)].slice(0, 12).map((e) => (e.length > 1500 ? e.slice(0, 1500) + '…' : e));
   }

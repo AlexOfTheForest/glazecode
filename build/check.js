@@ -278,6 +278,89 @@ const server = http.createServer((req, res) => {
     const ip = (before, info, content, closed = true, hints) => A.inferPath({ before, info, content, closed }, { hints });
     ip("I'll continue the App.jsx file by completing the dog facts array.", 'javascriptreact', 'const { useState } = React;\nconst App = () => {') === 'App.jsx' ? ok('agent: unlabeled block -> file named in the sentence (your screenshot case)') : bad('infer from prose');
     ip('Here:', 'jsx', '// src/components/Header.jsx\nexport default function Header() {}') === 'src/components/Header.jsx' ? ok('agent: unlabeled block -> path in first-line comment') : bad('infer from comment');
+    ip('Here is the header.', 'jsx', 'src/components/Header.jsx\nexport default function Header() {}') === 'src/components/Header.jsx' ? ok('agent: unlabeled block -> bare path on the first line') : bad('infer from bare path');
+    {
+      const W = require('../ai/src/website');
+      const r = W.repairJsx('src/components/Header.jsx', "import { Phone } from 'lucide-react';\nimport { Link } from 'react-router-dom';\nexport default function Header() {\n  return <Link to=\"#top\"><Phone /><Menu /></Link>;\n}\n");
+      /import \{ Phone, Menu \} from 'lucide-react'/.test(r) && /<a href="#top">/.test(r) && !/react-router/.test(r) ? ok('website: missing icon imports added, router links made plain') : bad(`website repair: ${r}`);
+      const app = W.repairJsx('src/App.jsx', "import Hero from './components/Hero';\nimport Team from './components/Team';\nexport default function App() {\n  return (\n    <main>\n      <Hero />\n      <Team />\n    </main>\n  );\n}\n", (p) => p === 'src/components/Hero.jsx');
+      /<Hero \/>/.test(app) && !/Team/.test(app) ? ok('website: sections that are not written yet are left out of App.jsx') : bad(`website repair app: ${app}`);
+      const main = "import App from './App.jsx';\nimport './index.css';\nrender(<App />);\n";
+      W.repairJsx('src/main.jsx', main, () => false) === main ? ok('website: only section imports are ever left out (main.jsx keeps App)') : bad('website repair main.jsx');
+      const look = W.repairJsx('a.jsx', '<div className="absolute inset-0 opacity-50"></div><p className="text-gray-700 hover:bg-blue-600 border-gray-200 text-on-primary">x</p>');
+      /absolute inset-0 opacity-50 -z-10 pointer-events-none/.test(look) && /"text-ink hover:bg-primary border-line text-ink"/.test(look) ? ok('website: decorations go behind text, stock colours become the brief\'s') : bad(`website look repair: ${look}`);
+      const btn = W.repairJsx('a.jsx', '<a className="bg-surface text-on-surface px-6">x</a><b className="bg-primary text-white">y</b>');
+      /"bg-surface text-ink px-6"/.test(btn) && /"bg-primary text-on-primary"/.test(btn) ? ok('website: text colour follows the element\'s own background') : bad(`website text on bg: ${btn}`);
+      W.lint('src/components/Hero.jsx', '<h1>\n  Welcome to Slovak Clinic\n</h1>').length === 1 && !W.lint('src/components/Hero.jsx', '<h1>Same-day checkups in Bratislava</h1>').length ? ok('website: a greeting as the headline goes to auto-repair') : bad('website lint');
+      W.language('make me a website for my slovak clinic') === 'English' && W.language('a bakery site in German') === 'German' && W.language('stránku pre moju kliniku') === 'Slovak' ? ok('website: the site\'s language is the one the user wrote in or named') : bad('website language');
+      const pad = W.repairJsx('a.jsx', '<section id="s" className="bg-surface"><div className="py-24 md:py-32">a</div><div className="container py-24">b</div></section>');
+      /<section id="s" className="bg-surface text-ink py-24 md:py-32">/.test(pad) && /"container mt-16"/.test(pad) && pad.match(/py-24/g).length === 1 ? ok('website: section spacing sits once on the section') : bad(`website spacing: ${pad}`);
+      const card = W.repairJsx('a.jsx', '<section className="bg-primary text-on-primary"><div className="flex flex-col items-center"><h1>x</h1></div><div className="bg-white p-4 rounded-lg">hours</div></section>');
+      /"bg-surface p-4 rounded-lg text-ink"/.test(card) && /"flex flex-col items-center text-center"/.test(card) ? ok('website: a card on a dark section gets readable text, centred columns centre their text') : bad(`website card: ${card}`);
+      {
+        let flat = 0;
+        for (let n = 0; n < 40; n++) {
+          const parts = W.steps({ sections: ['services', 'about', 'team', 'reviews'] }).slice(1);
+          if (parts.some((p, k) => k && p.tone === parts[k - 1].tone) || parts.filter((p) => p.tone === 'primary').length !== 1) flat++;
+        }
+        flat === 0 ? ok('website: neighbouring sections differ and each site has one bold block') : bad(`website rhythm: ${flat} flat sites`);
+      }
+      const use = W.repairJsx('a.jsx', '<p>Call +421 123 456 789 or info@klinika.sk</p><a href="tel:+421123456789">+421 123 456 789</a><a href="#">Book</a>');
+      /<p>Call <a href="tel:\+421123456789"/.test(use) && /mailto:info@klinika\.sk/.test(use) && !/<a href="tel:\+421123456789"><a/.test(use) && /href="#contact">Book/.test(use) ? ok('website: phone and email become links, links to nowhere go to contact') : bad(`website usable: ${use}`);
+      W.lint('src/components/Contact.jsx', '<form><input /></form>').length === 1 && !W.lint('src/components/Contact.jsx', '<form onSubmit={send}><input /></form>').length ? ok('website: a form that does nothing goes to auto-repair') : bad('website form lint');
+      W.pickHeadline('1. Welcome to Medika\n2. "Your health, our care"\n3. Same-day checkups in Bratislava') === 'Same-day checkups in Bratislava' ? ok('website: the first headline option that is not a greeting or slogan is used') : bad('website pickHeadline');
+      const foot = '<footer className="bg-primary text-on-primary"><a className="text-on-primary">Home</a></footer>';
+      W.repairJsx('src/components/Footer.jsx', foot) === foot ? ok('website: links inside a primary-coloured block keep their light text') : bad('website footer links');
+      {
+        const copied = 'Colours: #faf7f8, #2a1f2d, #5b2a4e, #c99b5a, #f1e9ee\nFonts: Epilogue + Literata\nSections: services, about, team, prices, reviews, faq, projects';
+        const bakery = W.parseBrief('Name: Bäckerei Graz\nBusiness: Bäckerei in Graz\n' + copied, null);
+        const own = W.parseBrief('Business: clinic\n' + copied.replace(/Sections:.*/, 'Sections: team, faq, reviews'), null);
+        bakery.sections.join() === 'prices,about,reviews' && W.steps(bakery)[2].title === 'Menu' && own.sections.includes('team') ? ok('website: a copied section list becomes parts that fit the business (a bakery gets a menu)') : bad(`website sections: ${bakery.sections}`);
+      }
+      const head = W.repairJsx('src/components/Header.jsx', "const [open, setOpen] = useState(false);\nreturn <nav><a href=\"#about\" className=\"py-3\">About</a><a href=\"#x\" onClick={go}>X</a></nav>;");
+      /<a href="#about" className="py-3" onClick=\{\(\) => setOpen\(false\)\}>/.test(head) && /onClick=\{go\}/.test(head) ? ok('website: tapping a link in the phone menu closes it') : bad(`website menu: ${head}`);
+      {
+        const b = W.parseBrief('Name: Bäckerei Graz\nBusiness: Bäckerei\nColours: #faf7f8, #2a1f2d, #5b2a4e, #c99b5a, #f1e9ee\nFonts: Epilogue + Literata\nSections: prices, about', null);
+        const p = W.stepPrompt('bäckerei', b, W.steps(b), 2);
+        /import \{ Croissant, Coffee \}/.test(p) && /order ahead/.test(p) && !/insurance|appointment/i.test(p) ? ok('website: a bakery gets bakery icons and actions, nothing from a clinic') : bad('website kind prompt');
+      }
+      {
+        const src = 'const [open, setOpen] = useState(false);\nreturn <header><button aria-label="Menu" onClick={() => setOpen(!open)} className="hidden md:inline-flex p-2"><Menu /></button><div className={`absolute top-full ${open ? "block" : "hidden"}`}><a href="#about">About</a></div></header>;';
+        const out = W.repairJsx('src/components/Header.jsx', src);
+        /<button aria-label="Menu" onClick=\{\(\) => setOpen\(!open\)\} className="md:hidden p-2">/.test(out) && /absolute top-full md:static md:flex/.test(out) ? ok('website: the menu button is for phones and the links show as a row on wide screens') : bad(`website header: ${out}`);
+        const hero = W.repairJsx('src/components/Hero.jsx', '<section id="top" className="bg-primary text-on-primary container flex gap-8 py-24"><h1>Hi</h1></section>');
+        hero === '<section id="top" className="bg-primary text-on-primary py-24"><div className="container flex gap-8"><h1>Hi</h1></div></section>' ? ok('website: a coloured section reaches the window edges (container moves inside)') : bad(`website container: ${hero}`);
+      }
+      W.repairJsx('src/components/Reviews.jsx', '<blockquote className="font-head text-4xl md:text-5xl leading-tight">x</blockquote>') === '<blockquote className="font-head leading-tight text-xl md:text-2xl">x</blockquote>' ? ok('website: customer quotes are not set as big as headlines') : bad('website quote size');
+      {
+        const form = W.repairJsx('src/components/Contact.jsx', '<form onSubmit={send}><input id="email" /><input name="phone" type="text" /><input name="name" /><input type="date" /><button>Senden →</button></form>');
+        form === '<form onSubmit={send}><input autoComplete="email" type="email" id="email" /><input autoComplete="tel" name="phone" type="text" /><input autoComplete="name" name="name" /><input type="date" /><button>Senden</button></form>' ? ok('website: form fields get the right phone keyboard and autofill, buttons lose the arrow') : bad(`website form fields: ${form}`);
+        const css = W.themeCss({ colours: { background: '#ffffff', text: '#111111', primary: '#145c7a', accent: '#f4b942', surface: '#eeeeee' }, fonts: { head: 'Gloock', body: 'Albert Sans' } });
+        /scroll-padding-top/.test(css) && /min-height: 44px/.test(css) && /font-size: 1rem/.test(css) && /max-width: 68ch/.test(css) ? ok('website: theme has tap sizes, readable line length and no zoom on phone inputs') : bad('website theme basics');
+      }
+      {
+        const head = W.repairJsx('src/components/Header.jsx', '<header><h1 className="font-head text-xl">Bäckerei</h1><p className="text-xs md:text-xs">x</p></header>');
+        head === '<header><a href="#top" className="font-head text-xl">Bäckerei</a><p className="text-sm md:text-sm">x</p></header>' ? ok('website: the header brand is not a second h1, and no text is smaller than 14px') : bad(`website h1/size: ${head}`);
+        const files = W.scaffold({ business: 'Family bakery in Graz baking bread and pastries since 1962', colours: { background: '#fafafa', text: '#161616', primary: '#c8102e', accent: '#1d3557', surface: '#efefef' }, fonts: { head: 'Gloock', body: 'Albert Sans' } }, { title: 'Bäckerei Graz', lang: 'de' });
+        /<meta name="description" content="Family bakery in Graz baking bread and pastries since 1962" \/>/.test(files['index.html']) && /og:title" content="Bäckerei Graz"/.test(files['index.html']) ? ok('website: the page has a description for search results and link previews') : bad('website meta description');
+      }
+      /Write Name, Business and Headline in Slovak/.test(W.briefPrompt(Math.random, W.language('sprav mi web pre inštalatéra v Trnave')).prompt) && !/Write Name/.test(W.briefPrompt(Math.random, 'English').prompt) ? ok('website: the brief and headline are written in the language of the site') : bad('website brief language');
+      {
+        const foot = W.repairJsx('src/components/Footer.jsx', '<footer className="bg-primary text-on-primary"><p className="text-ink">Name</p><a href="#a" className="text-ink hover:text-on-primary">A</a><div className="bg-surface"><p className="text-ink">card</p></div></footer>');
+        foot === '<footer className="bg-primary text-on-primary"><p className="text-on-primary">Name</p><a href="#a" className="text-on-primary hover:text-accent">A</a><div className="bg-surface text-ink"><p className="text-ink">card</p></div></footer>' ? ok('website: dark text inside a dark footer turns light, light cards inside keep theirs') : bad(`website footer text: ${foot}`);
+        const hero = W.repairJsx('src/components/Hero.jsx', "import { Menu, X } from 'lucide-react';\nconst [open, setOpen] = useState(false);\nreturn <section><h1>Hi</h1><button onClick={() => setOpen(!open)}><Menu /></button>{open && (<nav><a href=\"#about\">About</a></nav>)}</section>;");
+        !/setOpen\(!open\)|#about/.test(hero) && /<h1>Hi<\/h1>/.test(hero) ? ok('website: a copy of the phone menu inside another section is removed') : bad(`website menu copy: ${hero}`);
+        const faq = W.repairJsx('src/components/Faq.jsx', "const [open, setOpen] = useState(false);\nreturn <section><button onClick={() => setOpen(!open)}>Q</button>{open && <p>A</p>}</section>;");
+        /setOpen\(!open\)/.test(faq) ? ok('website: an FAQ that opens answers is left alone') : bad('website faq toggle removed');
+        W.lintHeadings('src/components/Faq.jsx', '<h2 className="x">Our clients</h2>', { 'src/components/Reviews.jsx': '<h2>Our clients</h2>' }).length === 1 && W.lintHeadings('src/components/Faq.jsx', '<h2>Questions</h2>', { 'src/components/Reviews.jsx': '<h2>Our clients</h2>' }).length === 0 ? ok('website: a section that repeats another heading is sent back for repair') : bad('website duplicate heading');
+      }
+      {
+        const P = require('../ai/src/plan.js');
+        ['sprav mi peknú webstránku pre firmu', 'udělej mi webovou stránku', 'mach mir eine webseite', 'zrob mi stronę internetową'].every(P.isWebsite) && !P.isWebsite('make a snake game') ? ok('website: requests in Slovak, Czech, German and Polish are recognised as websites') : bad('website detection');
+      }
+      const c = W.readable({ background: '#18231e', text: '#e8efe9', primary: '#7fb89a', accent: '#e3b55b', surface: '#eef3f8' });
+      W.contrast(c.text, c.surface) >= 4.5 && c.primary === '#7fb89a' ? ok('website: colours from two palettes are made readable') : bad(`readable: ${JSON.stringify(c)}`);
+    }
     ip('Run App.jsx with:', 'sh', 'npm run dev') === '' ? ok('agent: shell commands are never written to files') : bad('infer sh');
     ip('A fix:', 'js', 'x = 1;\ny = 2;', true, [{ rel: 'App.jsx', lines: 200 }]) === '' ? ok('agent: a small snippet does not overwrite the open file') : bad('infer snippet');
     ip('Updated version:', 'jsx', Array(150).fill('x;').join('\n'), true, [{ rel: 'App.jsx', lines: 200 }]) === 'App.jsx' ? ok('agent: a whole-file block goes to the open file') : bad('infer whole file');
@@ -299,6 +382,31 @@ const server = http.createServer((req, res) => {
       expect(parsed.length === 3 && parsed[0] === 'Set up the Vite project' && parsed[2] === 'Add the facts section', 'plan: reads numbered/bulleted steps, ignores thinking and prose');
       const sp = plan.stepPrompt('dogs site', ['a', 'b', 'c'], 1);
       expect(/Do ONLY step 2 of 3 now: b/.test(sp) && /1\. a {2}\(done\)/.test(sp) && !/last step/.test(sp), 'plan: step instruction marks done/current steps');
+
+      // websites: a design direction first, then steps that each build a whole section
+      expect(plan.isWebsite('make me an beautiful website for my slovak clinic a nice react design') && plan.isWebsite('erstelle eine webseite für mein café') && !plan.isWebsite('make a snake game') && !plan.isWebsite('build a dashboard for my sales'), 'design: websites are told apart from games and tools');
+      {
+        const web = require(path.join(ai, 'src', 'website.js'));
+        let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const s1 = web.briefPrompt(rnd), s2 = web.briefPrompt(rnd);
+        expect(s1.prompt !== s2.prompt && /Never Inter, Roboto/.test(s1.prompt) && s1.palettes.length === 3, 'website: every brief gets different palette, font and mood suggestions');
+        const good = web.parseBrief('Business: Family clinic in Bratislava\nMood: calm, precise\nColours: background #f4fafa, text #0f2a2e, primary #0f766e, accent #f2a65a, surface #e3f1f0\nFonts: Newsreader + Public Sans\nHeadline: Same-day appointments in Bratislava\nSections: services, doctors, prices, FAQ', s1, rnd);
+        expect(good.colours.primary === '#0f766e' && good.fonts.head === 'Newsreader' && good.fonts.body === 'Public Sans' && good.headline === 'Same-day appointments in Bratislava' && good.sections.join() === 'services,team,prices,faq' && !good.notes.length, 'website: a good brief is read as written');
+        const slop = web.parseBrief('Colours: #333, #fff\nFonts: Inter + Roboto\nHeadline: Welcome to our clinic, your health our priority\nSections: gallery', s1, rnd);
+        expect(slop.fonts.head === s1.fonts[0][0] && slop.colours.background === s1.palettes[0][1] && web.parseBrief("Fonts: Heading Font: Cormorant Garamond, Body Font: Karla", s1, rnd).fonts.head === "Cormorant Garamond" && slop.headline === '' && slop.sections.length >= 3, 'website: overused fonts, missing colours and filler headlines are replaced');
+        const list = web.steps(good, rnd);
+        expect(list[0].kind === 'setup' && list[1].kind === 'hero' && list[list.length - 1].kind === 'contact' && list.length === 7 && list.slice(1).every((x) => x.variant), 'website: header and look first, one step per section, contact last');
+        const sp1 = web.stepPrompt('clinic', good, list, 0, { vite: true }), sp2 = web.stepPrompt('clinic', good, list, 1, { vite: true }), spl = web.stepPrompt('clinic', good, list, list.length - 1, { vite: false, year: 2031 });
+        expect(/src\/index\.css/.test(sp1) && /menu button/.test(sp1) && /Same-day appointments/.test(sp2) && /src\/components\/Hero\.jsx/.test(sp2) && /index\.html/.test(spl) && /© 2031/.test(spl) && /#0f766e/.test(sp2), 'website: each step names its files, the brief and the year');
+        const sc = web.scaffold(good, { title: 'Family clinic' });
+        expect(JSON.parse(sc['package.json']).scripts.dev === 'vite' && /family=Newsreader:400.*Public\+Sans/.test(sc['index.html']) && /latin-ext/.test(sc['index.html']) && /createRoot/.test(sc['src/main.jsx']), 'website: Glazecode writes the setup files with the chosen fonts');
+      }
+      const files = require(path.join(ai, 'src', 'files.js'));
+      const rules = files.designRules(2031);
+      expect(/© 2031/.test(rules) && /neon/.test(rules) && /never use <img>/.test(rules) && /Get started/.test(rules), 'design: rules ban neon, fake images and filler, and give the right year');
+      const old = 'Adding the hero.\n\n\`\`\`jsx src/App.jsx\nexport default function App() {}\n\`\`\`\n\nRun it:\n\`\`\`bash\nnpm run dev\n\`\`\`';
+      const slim = files.withoutWrittenFiles(old);
+      expect(!/export default/.test(slim) && !/wrote/.test(slim) && /Adding the hero/.test(slim) && /npm run dev/.test(slim), 'context: older answers drop files already on disk, keep the rest');
 
       // Drive the real chat engine (answers faked; planning goes to the fake server).
       const disp = { dispose() {} };
@@ -331,15 +439,37 @@ const server = http.createServer((req, res) => {
       };
       global.planReply = '1. Set up the skeleton\n2. Add the breed list\n3. Add the facts section';
       let chat = make([]);
-      await chat.send('make a website about dogs with a breed list');
+      await chat.send('make an app about dogs with a breed list');
       expect(chat.calls.join(' | ') === 'Step 1/3 · Set up the skeleton | Step 2/3 · Add the breed list | Step 3/3 · Add the facts section', 'plan: runs every step in order');
       expect(chat.plan.state === 'done' && chat.plan.steps.every((x) => x.status === 'done'), 'plan: finished plan is marked done');
       expect(chat.messages.map((m) => m.role[0]).join('') === 'uauauaua', 'plan: user/assistant turns alternate');
       expect(chat.posts.some((m) => m.type === 'planDelta') && chat.posts.filter((m) => m.type === 'plan').length >= 4, 'plan: plan streams in and updates live');
-      expect(chat.lastUserText() === 'make a website about dogs with a breed list', 'plan: project folder is still named after the request');
+      expect(chat.lastUserText() === 'make an app about dogs with a breed list', 'plan: project folder is still named after the request');
+
+      {
+        // During a plan the model gets the plan and the current step, not old answers it would copy
+        const c2 = make([]);
+        c2.messages = [
+          { role: 'user', content: 'make an app' }, { role: 'assistant', content: 'Plan:\n1. a\n2. b', kind: 'plan' },
+          { role: 'user', content: 'long step 1', display: 'Step 1/2 · a', kind: 'step' }, { role: 'assistant', content: 'done\n```js app.js\nx\n```' },
+          { role: 'user', content: 'long step 2', display: 'Step 2/2 · b', kind: 'step' },
+        ];
+        c2.plan = { state: 'running', steps: [{}, {}], index: 1 };
+        const sentNow = c2.apiMessages();
+        expect(sentNow.length === 3 && sentNow[1].content.startsWith('Plan:') && sentNow[2].content === 'long step 2', 'plan: the model sees the plan and the current step, not old answers');
+      }
+
+      // A website: design brief first, then steps laid out by Glazecode
+      global.planReply = 'Business: bakery in Košice\nMood: warm\nColours: background #fbf6f4, text #2b1d1a, primary #9c4a3c, accent #6c8f7d, surface #f3e8e3\nFonts: Young Serif + Plus Jakarta Sans\nHeadline: Bread baked before sunrise\nSections: menu, about, reviews';
+      chat = make([]);
+      await chat.send('make a website for my bakery in Košice');
+      const stepTexts = chat.messages.filter((m) => m.kind === 'step').map((m) => m.content).slice(-6); // the chat reopens the earlier one first
+      expect(chat.calls.length === 6 && chat.plan.state === 'done' && chat.plan.brief.fonts.head === 'Young Serif' && chat.plan.steps.map((x) => x.kind).join() === 'setup,hero,prices,about,reviews,contact', 'website: the chat builds from the brief, one section per step');
+      global.planReply = '1. Set up the skeleton\n2. Add the breed list\n3. Add the facts section';
+      expect(/Bread baked before sunrise/.test(stepTexts[1]) && /#9c4a3c/.test(stepTexts[3]) && chat.posts.some((m) => m.type === 'notice' && /Young Serif \+ Plus Jakarta Sans/.test(m.text)), 'website: steps carry the brief and the chat shows the chosen design');
 
       chat = make(['ok', 'stopped']);
-      await chat.send('make a website about cats with a gallery');
+      await chat.send('make an app about cats with a gallery');
       expect(chat.plan.state === 'paused' && chat.plan.index === 1 && chat.plan.steps[1].status === 'paused' && chat.calls.length === 2, 'plan: a stopped step pauses the plan');
       const saved = mem.get('glazecode.chat');
       expect(saved.plan && saved.plan.state === 'paused', 'plan: paused plan is saved');
@@ -352,7 +482,7 @@ const server = http.createServer((req, res) => {
 
       global.planReply = '1. Just do it';
       chat = make([]);
-      await chat.send('make a tiny website that says hello');
+      await chat.send('make a tiny app that says hello');
       expect(chat.plan === null && chat.calls.length === 1 && chat.posts.some((m) => m.type === 'planCancel'), 'plan: a one-step plan is built in one go');
 
       chat = make([]);
@@ -363,7 +493,7 @@ const server = http.createServer((req, res) => {
       chat = make([]);
       await chat.send('/ask');
       expect(chat.mode === 'ask' && mem.get('glazecode.chatMode') === 'ask', 'modes: /ask switches to Ask mode and remembers it');
-      await chat.send('make a website about dogs with a breed list and a quiz');
+      await chat.send('make an app about dogs with a breed list and a quiz');
       expect(chat.calls.length === 1 && !chat.posts.some((m) => m.type === 'planStart'), 'modes: Ask mode never plans or builds step by step');
       settings.agents = [{ name: 'Reviewer', mode: 'ask', instructions: 'Find bugs.' }, { name: '', mode: 'agent' }];
       await chat.setMode('custom:Reviewer');
@@ -393,14 +523,14 @@ const server = http.createServer((req, res) => {
       chat.root = () => __dirname;
       chat.mode = 'team';
       settings.team = { builder: { model: 'small-coder' }, reviewer: { model: 'big-coder', server: settings.baseUrl } };
-      await chat.send('make a website about dogs');
+      await chat.send('make an app about dogs');
       expect(chat.calls.join(' | ') === 'Step 1/2 · Set up the skeleton | Step 2/2 · Add the breed list | Checking the whole project', 'team: planner, then each builder step, then the reviewer');
       const tb = await chat.teamTarget('builder');
       const tr = await chat.teamTarget('reviewer');
       expect(tb.model === 'small-coder' && !tb.server && tr.model === 'big-coder' && !tr.server && (await chat.teamTarget('planner')).model === undefined, 'team: each role gets its own model, empty roles use the model in use');
       settings.team = { review: false };
       chat = make([]); chat.root = () => __dirname; chat.mode = 'team';
-      await chat.send('make a website about cats');
+      await chat.send('make an app about cats');
       expect(!chat.calls.includes('Checking the whole project'), 'team: the final review can be turned off');
       delete settings.team;
 

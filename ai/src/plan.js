@@ -27,6 +27,11 @@ Rules:
 - Later steps each add one visible part (a section, a component, styling, interactivity).
 Reply with ONLY a numbered list, one short line per step (imperative, at most 15 words). No code, no headings, no explanations.`;
 
+const WEB = /(\b(web ?site|site|landing|page|homepage|portfolio|shop|store|blog|webseite|seite|web|strona|stron\S*)\b|web\s?str[aá]nk|str[aá]nk[uyaie]|webov)/i;
+const NOT_WEB = /\b(game|spiel|dashboard|calculator|rechner|cli|api|bot|script)\b/i;
+/** A request for a website (not a game or a tool), where the look matters most. */
+function isWebsite(text) { return WEB.test(String(text || '')) && !NOT_WEB.test(String(text || '')); }
+
 /** Steps from a numbered (or bulleted) list in the model's reply. */
 function parsePlan(text) {
   const steps = [];
@@ -57,4 +62,4 @@ function stepLabel(steps, i) {
   return `Step ${i + 1}/${steps.length} · ${steps[i]}`;
 }
 
-module.exports = { needsPlan, PLANNER_PROMPT, parsePlan, stepPrompt, stepLabel };
+module.exports = { needsPlan, PLANNER_PROMPT, isWebsite, parsePlan, stepPrompt, stepLabel };

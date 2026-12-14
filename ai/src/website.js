@@ -1,0 +1,736 @@
+// Websites, built so that small models can do them well.
+//
+// Left alone, a 7B model plans "initialize project, style the header, …", picks Arial and a blue bar, and puts
+// three bullet points under "Our Services". Big models need less help, but get the same steps.
+// So for a new website:
+//  1. The model writes a short design brief (colours, fonts, headline, which sections). We suggest a few
+//     palettes, font pairs and moods, picked at random, so two sites for the same kind of business differ.
+//  2. We check the brief (banned fonts, missing colours) and fix what's wrong.
+//  3. We lay out the steps ourselves: header and look, hero, one step per section, contact and footer.
+//     Every step says which files to write and describes a good version of that section; most sections
+//     have several layouts to pick from.
+// Nothing about the look is pre-made: the model writes all of the CSS and markup.
+'use strict';
+
+const BANNED_FONTS = ['inter', 'roboto', 'arial', 'open sans', 'lato', 'poppins', 'montserrat', 'space grotesk', 'helvetica', 'system-ui'];
+const FILLER = /welcome to|vitajte|willkommen|\byour \w+,? our \w+|our priority|elevate|unlock|cutting[- ]edge|seamless|state[- ]of[- ]the[- ]art|we care|your (trusted )?partner|excellence/i;
+
+const MOODS = ['warm and personal', 'crisp and precise', 'editorial, like a good magazine', 'quiet and premium', 'friendly and soft',
+  'bold and graphic', 'natural and earthy', 'airy and light', 'classic and trustworthy', 'playful but tidy', 'strict Swiss grid', 'calm and spacious'];
+
+const FONT_PAIRS = [['DM Serif Display', 'DM Sans'], ['Bricolage Grotesque', 'Figtree'], ['Libre Caslon Text', 'Work Sans'], ['Cormorant Garamond', 'Karla'],
+  ['Syne', 'Outfit'], ['Young Serif', 'Plus Jakarta Sans'], ['Epilogue', 'Literata'], ['Unbounded', 'Onest'], ['Gloock', 'Albert Sans'],
+  ['Newsreader', 'Public Sans'], ['Zilla Slab', 'IBM Plex Sans'], ['Familjen Grotesk', 'Spectral'], ['Red Hat Display', 'Red Hat Text'],
+  ['Schibsted Grotesk', 'Crimson Pro'], ['Hanken Grotesk', 'Petrona'], ['Lora', 'Nunito Sans'], ['Archivo', 'Source Serif 4'], ['Fraunces', 'Instrument Sans']];
+
+// background, text, primary, accent, surface. Muted, readable, none of them neon.
+const PALETTES = [
+  ['sage', '#f7f8f5', '#1f2a24', '#2f5d50', '#d9a441', '#e8eee8'],
+  ['harbour', '#f5f7fa', '#14213d', '#1f4e79', '#e07a5f', '#e6ecf3'],
+  ['ink and lemon', '#fbfbf7', '#111111', '#1b1b1b', '#e6c229', '#f0efe7'],
+  ['plum', '#faf7f8', '#2a1f2d', '#5b2a4e', '#c99b5a', '#f1e9ee'],
+  ['forest', '#f4f2ec', '#1d2a1f', '#2e5e3e', '#7aa6c2', '#e6e2d6'],
+  ['clinic teal', '#f4fafa', '#0f2a2e', '#0f766e', '#f2a65a', '#e3f1f0'],
+  ['charcoal and coral (dark)', '#16181d', '#eef0f3', '#f26a4b', '#9ad1c8', '#20242b'],
+  ['navy and brass', '#f6f5f1', '#0e1b2c', '#13294b', '#b8893c', '#e9e6dd'],
+  ['tomato and ink', '#fafafa', '#161616', '#c8102e', '#1d3557', '#efefef'],
+  ['mint and graphite', '#f3f7f5', '#22272b', '#3a7d6b', '#ff8a5c', '#e2ece7'],
+  ['sky and sand', '#fbfaf6', '#1b2733', '#2b6cb0', '#e9b872', '#eef3f8'],
+  ['olive', '#f6f4ee', '#23231f', '#5a6332', '#c9a227', '#e9e6da'],
+  ['night garden (dark)', '#0f1714', '#e8efe9', '#7fb89a', '#e3b55b', '#18231e'],
+  ['deep sea', '#f2f6f8', '#0b2533', '#145c7a', '#f4b942', '#dfeaf0'],
+  ['berry', '#fcf8f9', '#2a1520', '#8e2c48', '#2f6f6a', '#f3e6ea'],
+  ['slate and lime', '#f5f6f4', '#1e2224', '#2f3a40', '#9cbf3f', '#e5e8e3'],
+];
+
+// What each section is about. Variants are different good layouts; one is picked per site.
+const SECTIONS = {
+  hero: {
+    title: 'Hero with the headline and the main action',
+    // the first screen has one message and one action; no boxes, badges or cards in it
+    variants: [
+      'A split hero: on one side the headline (h1), one sentence on what the business offers and for whom, a primary button for the main action and a secondary text link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). On the other side a tall rounded-lg panel in the surface colour with one large lucide icon of the most typical thing of this business in the middle (size={160} strokeWidth={1.25}, text-primary). Side by side on desktop, stacked on phones.',
+      'A typographic hero: a very large headline (h1) across the full width, below it one sentence, the primary button and a secondary link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). Behind it a calm band in the surface colour; on wide screens one very large lucide icon of the business (size={320} strokeWidth={0.75}) sits faintly at the right edge (text-primary opacity-10, aria-hidden).',
+      'A panel hero: a big rounded panel in the primary colour with light text: headline (h1), one sentence and two buttons. Under the panel one quiet line of facts in text-muted (opening hours · where · phone as a tel: link).',
+    ],
+  },
+  services: {
+    title: 'Services',
+    variants: [
+      'A grid of 4-6 services. Each: a small inline SVG line icon that fits the service, the name (h3) and one useful sentence. Not all cards the same: the first one spans two columns and has a little more text. Cards use the surface colour and a thin line border, no heavy shadows.',
+      'Services as rows: each row has the service name on the left (h3), one or two sentences in the middle and a short detail on the right (how long it takes, or who it is for). Rows are separated by thin lines; a heading and a short intro sit above. 4-6 services.',
+      'Two columns: on the left the section heading and a short paragraph that stays in view while scrolling (position: sticky); on the right a list of 4-6 services, each with an inline SVG icon, name (h3) and one sentence.',
+    ],
+  },
+  about: {
+    title: 'About',
+    variants: [
+      'Split: on one side 2 short paragraphs about the business, how it works and what makes it different; on the other a block of plain facts (for example since when, languages spoken, parking, accessibility). Facts that you made up are marked as examples.',
+      'A large statement sentence in the heading font, then 2-3 short paragraphs in two columns below it, and a simple signature line with the owner\'s name and role (marked as an example).',
+    ],
+  },
+  team: {
+    title: 'Team',
+    variants: [
+      '3-4 people. Each: a round avatar with the initials (no photos), name, role and one sentence. Names are clearly example names.',
+      'A short intro on the left and the people as a list on the right: initials avatar, name, role, one line about their focus. Names are clearly example names.',
+    ],
+  },
+  prices: {
+    title: 'Prices',
+    variants: [
+      'A clean price list: rows with the service and its price (example prices) aligned to the right, grouped under 2 small headings, plus a short note (for example how to pay). No pricing cards with "Most popular" badges.',
+    ],
+  },
+  reviews: {
+    title: 'Reviews',
+    variants: [
+      'Two or three short quotes from customers in the heading font at text-xl md:text-2xl (not bigger), each with a first name and context in small body text. Add a small note that these are example texts to replace with real reviews. No star ratings or invented numbers.',
+    ],
+  },
+  faq: {
+    title: 'Questions and answers',
+    variants: [
+      '4-5 real questions customers of this business ask, each in a <details> element with the question in <summary> and a short answer. Style the open and closed state; the section heading sits beside or above the list.',
+    ],
+  },
+  projects: {
+    title: 'Work',
+    variants: [
+      '3-4 examples of work as cards. Instead of photos, each card has a colour block made with CSS in the palette, with the project name, what was done and the result in one sentence.',
+    ],
+  },
+  contact: {
+    title: 'Contact section and footer',
+    variants: [
+      'Contact as a split section: on one side the address, phone, e-mail (marked as examples) and the opening hours as a small table; on the other a form with labelled fields (name, phone or e-mail, message) and a submit button that shows a thank-you message without reloading. Then the footer: business name with one line about it, the section links in a column or a wrapping row, and © YEAR on its own line. Check that the whole page works on phones.',
+    ],
+  },
+};
+const MIDDLE = ['services', 'about', 'team', 'prices', 'reviews', 'faq', 'projects'];
+const ALIASES = { service: 'services', treatments: 'services', offer: 'services', menu: 'prices', pricing: 'prices', price: 'prices', 'about us': 'about', story: 'about', doctors: 'team', staff: 'team', people: 'team', testimonials: 'reviews', review: 'reviews', questions: 'faq', faqs: 'faq', portfolio: 'projects', work: 'projects', gallery: 'projects' };
+
+// What kind of business, for the parts of the page that fit it (not for how it looks)
+const KINDS = [
+  ['food', /bak|bäck|brot|bread|pek[aá]r|caf[eé]|kaffee|coffee|kaviar|restaur|bistro|pizz|bar\b|konditor|cukr[aá]r|cake|kuchen|food|jedl/i, ['prices', 'about', 'reviews']],
+  ['health', /clinic|klinik|doctor|arzt|ärzt|lekár|lékař|ambulan|dental|zub|praxis|physio|therap|medic|health|gesund|zdrav/i, ['services', 'team', 'prices', 'faq']],
+  ['work', /photo|fot|design|artist|künstler|portfolio|architect|archit|studio|wedding|hochzeit|svadb/i, ['projects', 'about', 'reviews']],
+  ['trade', /plumb|install|electric|elektr|renov|repair|repar|clean|reinig|uprat|garden|garten|záhrad|roof|dach|stav|bau|maler|paint|auto|car\b|servis|werkstatt/i, ['services', 'projects', 'reviews', 'faq']],
+];
+const KIND_ICONS = { food: ['Croissant', 'Coffee', 'Utensils', 'Clock', 'MapPin', 'Phone'], health: ['Stethoscope', 'HeartPulse', 'CalendarCheck', 'Clock', 'MapPin', 'Phone'], work: ['Camera', 'Palette', 'Sparkles', 'Mail', 'MapPin', 'Phone'], trade: ['Wrench', 'Hammer', 'ShieldCheck', 'Clock', 'MapPin', 'Phone'], other: ['Star', 'Check', 'Clock', 'MapPin', 'Phone', 'Mail'] };
+const KIND_ACTION = { food: 'come by, or order ahead for the next day', health: 'book an appointment', work: 'ask for an offer or a date', trade: 'ask for a quote', other: 'get in touch' };
+const kindOf = (text) => (KINDS.find(([, re]) => re.test(text)) || ['other', null, ['services', 'about', 'reviews', 'faq']]);
+const MENU = 'A menu: the products grouped under 2 or 3 small headings (for example bread, pastries, drinks), each with a one-line description and its price aligned to the right, plus a short note (ordering ahead, allergens). No cards, no "Most popular" badges.';
+
+const pick = (list, n, rnd) => { const a = [...list]; const out = []; while (out.length < n && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]); return out; };
+const one = (list, rnd) => list[Math.floor(rnd() * list.length)];
+
+/** The system prompt for the brief, with suggestions picked for this site. */
+function briefPrompt(rnd = Math.random, lang = '') {
+  const moods = pick(MOODS, 2, rnd);
+  const palettes = pick(PALETTES, 3, rnd);
+  const fonts = pick(FONT_PAIRS, 3, rnd);
+  const prompt = `You are the designer. Write a short design brief for the website the user asks for. A coding agent builds it afterwards, step by step.
+Reply with exactly these lines and nothing else:
+Name: the business's name as the user gave it, or a short fitting one (1 to 4 words)
+Business: what it is, where, and who it is for (one line)
+Mood: two or three words
+Colours: background #hex, text #hex, primary #hex, accent #hex, surface #hex
+Fonts: <heading font> + <body font> (both from Google Fonts)
+Headline: the hero heading, specific to this business, at most 8 words
+Sections: 3 to 5 of: ${MIDDLE.join(', ')} (in the order they appear; hero comes first and contact last on their own)
+${lang && lang !== 'English' ? `Write Name, Business and Headline in ${lang}, the language of the website; everything else in English.\n` : ''}
+Make it fit this business and feel designed, not generic. For variety, lean towards a "${moods[0]}" or "${moods[1]}" mood if it suits.
+Palettes you can take or adapt (background, text, primary, accent, surface):
+${palettes.map((p) => `- ${p[0]}: ${p.slice(1).join(', ')}`).join('\n')}
+Font pairs that would work: ${fonts.map((f) => f.join(' + ')).join('; ')}. Never Inter, Roboto, Arial, Open Sans, Lato, Poppins, Montserrat or Space Grotesk.
+No neon colours and no purple-to-blue gradients. The headline says what this business does for people, in plain words; not a greeting and not a slogan.`;
+  return { prompt, palettes, fonts };
+}
+
+const hexes = (s) => (String(s).match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []);
+const line = (text, key) => { const m = String(text).match(new RegExp(`^\\s*[-*]*\\s*\\**${key}\\**\\s*:\\s*(.+)$`, 'im')); return m ? m[1].replace(/\*\*/g, '').trim() : ''; };
+
+/** Read the brief and fix what's missing or not allowed. `suggested` is what briefPrompt offered. */
+function parseBrief(text, suggested, rnd = Math.random) {
+  const clean = String(text || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
+  const notes = [];
+  // colours: by role if the model named them, else in the order asked
+  const colLine = line(clean, 'colou?rs?');
+  const roles = ['background', 'text', 'primary', 'accent', 'surface'];
+  let colours = {};
+  for (const r of roles) { const m = colLine.match(new RegExp(`${r}\\s*:?\\s*(#[0-9a-f]{3,6})\\b`, 'i')) || colLine.match(new RegExp(`(#[0-9a-f]{3,6})\\s*\\(?\\s*${r}`, 'i')); if (m) colours[r] = m[1]; }
+  const plain = hexes(colLine);
+  roles.forEach((r, i) => { if (!colours[r] && plain[i]) colours[r] = plain[i]; });
+  if (roles.some((r) => !colours[r])) {
+    const p = (suggested && suggested.palettes && suggested.palettes[0]) || one(PALETTES, rnd);
+    colours = Object.fromEntries(roles.map((r, i) => [r, p[i + 1]]));
+    notes.push(`colours from the "${p[0]}" palette`);
+  }
+  colours = readable(colours, notes);
+  // fonts: two names, neither of the overused ones
+  let [head, body] = line(clean, 'fonts?').replace(/\(.*?\)/g, '').split(/\s*(?:\+|,|\/|&|\band\b)\s*/i).map((f) => f.replace(/^(?:headings?|body|text)?\s*(?:fonts?)?\s*[:\-–—]?\s*/i, '').replace(/["'.]/g, '').trim()).filter(Boolean);
+  const bad = (f) => !f || f.length > 40 || BANNED_FONTS.includes(f.toLowerCase());
+  if (bad(head) || bad(body)) {
+    [head, body] = (suggested && suggested.fonts && suggested.fonts[0]) || one(FONT_PAIRS, rnd);
+    notes.push(`fonts ${head} + ${body}`);
+  }
+  // the name shown in the header; never a slogan, and short
+  let name = line(clean, 'name').replace(/^["“]|["”]$/g, '').trim();
+  if (!name || FILLER.test(name) || name.split(/\s+/).length > 5) name = '';
+  let headline = line(clean, 'headline').replace(/^["“]|["”]$/g, '');
+  if (FILLER.test(headline) || headline.split(/\s+/).length > 12) headline = '';
+  const sections = [];
+  for (const raw of line(clean, 'sections?').toLowerCase().split(/\s*[,;/]\s*|\s+and\s+/)) {
+    const k = ALIASES[raw.trim()] || raw.trim().replace(/[^a-z ]/g, '');
+    if (MIDDLE.includes(k) && !sections.includes(k)) sections.push(k);
+  }
+  // a small model often just repeats the offered list in order: then take the parts that fit this business
+  const [kind, , fit] = kindOf(`${line(clean, 'name')} ${line(clean, 'business')} ${(suggested && suggested.goal) || ''}`);
+  if (sections.length >= 3 && sections.every((k, i) => k === MIDDLE[i])) sections.splice(0, sections.length, ...fit);
+  // every site says what it offers: services, a price list (a menu for a café) or examples of work
+  if (!sections.some((k) => ['services', 'prices', 'projects'].includes(k))) sections.unshift('services');
+  if (sections.length < 3) for (const k of ['about', 'faq']) if (!sections.includes(k) && sections.length < 3) sections.push(k);
+  return {
+    business: line(clean, 'business').slice(0, 200),
+    mood: line(clean, 'mood').slice(0, 60),
+    colours, fonts: { head, body }, headline, name, kind,
+    sections: sections.slice(0, 5),
+    notes,
+  };
+}
+
+/** The steps for a website, decided here so every step builds something visible and complete. */
+function steps(brief, rnd = Math.random) {
+  const out = [{ kind: 'setup', title: 'Header, colours and fonts for the whole site' }];
+  for (const k of ['hero', ...brief.sections, 'contact']) {
+    const menu = k === 'prices' && brief.kind === 'food';
+    out.push({ kind: k, title: menu ? 'Menu' : SECTIONS[k].title, variant: menu ? MENU : one(SECTIONS[k].variants, rnd) });
+  }
+  rhythm(out.slice(1), rnd);
+  return out;
+}
+
+/**
+ * Which background each section sits on. A page in one colour from top to bottom looks flat, so neighbours
+ * always differ and one part is a bold block in the primary colour. Which one is random per site.
+ */
+function rhythm(parts, rnd = Math.random) {
+  const panelHero = /panel in the primary colour/.test(parts[0].variant || '');
+  const boldHero = !panelHero && rnd() < 0.6;
+  parts[0].tone = boldHero ? 'primary' : 'bg';
+  const middle = parts.slice(1, -1);
+  const bold = boldHero || !middle.length ? -1 : 1 + Math.floor(rnd() * middle.length);
+  let prev = parts[0].tone;
+  for (let i = 1; i < parts.length; i++) {
+    const tone = i === bold ? 'primary' : prev === 'surface' ? 'bg' : 'surface';
+    parts[i].tone = tone;
+    prev = tone;
+  }
+  return parts;
+}
+const TONE = {
+  primary: 'The <section> has bg-primary text-on-primary: a bold block. Cards inside it use bg-surface text-ink or bg-bg text-ink.',
+  surface: 'The <section> has bg-surface text-ink.',
+  bg: 'The <section> has bg-bg text-ink.',
+};
+
+function briefText(b) {
+  return [
+    b.name && `Name: ${b.name}`,
+    b.business && `Business: ${b.business}`,
+    b.mood && `Mood: ${b.mood}`,
+    `Colours: background ${b.colours.background}, text ${b.colours.text}, primary ${b.colours.primary}, accent ${b.colours.accent}, surface ${b.colours.surface}`,
+    `Fonts: headings "${b.fonts.head}", body text "${b.fonts.body}" (already loaded from Google Fonts in index.html)`,
+    b.headline && `Headline: ${b.headline}`,
+  ].filter(Boolean).join('\n');
+}
+
+const pascal = (k) => k[0].toUpperCase() + k.slice(1);
+
+// lucide icons (ISC licence, the same set v0 and Lovable use). Only names that exist in the pinned version, so
+// a small model can't invent one that breaks the build.
+const LUCIDE = '1.91.0';
+const TAILWIND = '4.3.5';
+const ICONS = 'Stethoscope HeartPulse Heart Activity Pill Syringe Baby Eye Brain Bone Smile Hospital Ambulance Microscope Thermometer Accessibility Phone Mail MapPin Clock Calendar CalendarCheck Check ShieldCheck Users User Star Sparkles Leaf House Utensils Coffee Croissant Scissors Camera Code Briefcase GraduationCap Dumbbell Car Wrench Hammer PawPrint Flower Sun Award MessageCircle ArrowRight Menu X ChevronDown Quote Globe Lock ShoppingBag Truck Gift Music BookOpen Palette Building Languages'.split(' ');
+const kebab = (n) => n.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+
+const SERIF = /serif|garamond|caslon|playfair|lora|newsreader|literata|spectral|petrona|crimson|fraunces|gloock|young serif|zilla|baskerville|merriweather/i;
+const rgb = (hex) => { let h = hex.replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+const hex = (c) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+function lum(h) {
+  const [r, g, b] = rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const mix = (a, b, t) => hex(rgb(a).map((v, i) => v + (rgb(b)[i] - v) * t));
+/** Black or white text on a colour, whichever reads better. */
+function onColour(h) {
+  return lum(h) > 0.179 ? '#111111' : '#ffffff'; // where black and white have the same contrast
+}
+
+/** Small models mix colours from different palettes. Keep text readable on the background and the surface. */
+function readable(c, notes = []) {
+  const out = { ...c };
+  if (contrast(out.text, out.background) < 4.5) { out.text = mix(onColour(out.background), out.background, 0.1); notes.push('text colour changed to stay readable'); }
+  const dark = lum(out.background) < 0.179;
+  if ((lum(out.surface) < 0.179) !== dark || contrast(out.text, out.surface) < 4.5) { out.surface = mix(out.background, out.text, 0.06); notes.push('surface colour matched to the background'); }
+  return out;
+}
+
+/**
+ * The brief as Tailwind theme values: bg-primary, text-on-primary, font-head and so on, also usable as
+ * var(--color-primary). Only what the brief decided; every layout and style is the model's.
+ */
+function themeCss(brief) {
+  const c = brief.colours;
+  const stack = (f) => `'${f}', ${SERIF.test(f) ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
+  return `/* Colours and fonts from the design brief, as Tailwind theme values (bg-primary, font-head, …). */
+@theme {
+  --color-bg: ${c.background};
+  --color-ink: ${c.text};
+  --color-muted: color-mix(in srgb, ${c.text} 68%, ${c.background});
+  --color-primary: ${c.primary};
+  --color-on-primary: ${onColour(c.primary)};
+  --color-accent: ${c.accent};
+  --color-on-accent: ${onColour(c.accent)};
+  --color-surface: ${c.surface};
+  --color-line: color-mix(in srgb, ${c.text} 14%, transparent);
+  --font-head: ${stack(brief.fonts.head)};
+  --font-body: ${stack(brief.fonts.body)};
+}
+
+@utility container {
+  width: 100%;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-body); overflow-x: clip; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { font-family: var(--font-head); }
+  section, header, footer { isolation: isolate; }
+  section { scroll-margin-top: 5rem; }
+  svg { flex-shrink: 0; }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  p { max-width: 68ch; }
+  .text-center p, p.text-center { margin-inline: auto; }
+  a, button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button, input[type="submit"] { min-height: 44px; }
+  a, button, input, textarea, select { transition: color .15s, background-color .15s, border-color .15s, box-shadow .15s, transform .15s; }
+  input, textarea, select { width: 100%; border: 1px solid var(--color-line); border-radius: .5rem; background: var(--color-bg); color: var(--color-ink); padding: .65rem .85rem; font: inherit; font-size: 1rem; }
+  textarea { min-height: 7rem; }
+  input[type="checkbox"], input[type="radio"] { width: auto; }
+  label { display: block; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+  ::selection { background: var(--color-primary); color: var(--color-on-primary); }
+}
+
+/* the first screen comes in once, calmly; not for people who turn motion off */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+  #top h1 { animation: rise .7s cubic-bezier(.2, .7, .2, 1) both; }
+  #top h1 ~ p, #top h1 + * { animation: rise .7s .1s cubic-bezier(.2, .7, .2, 1) both; }
+  #top a, #top button { animation: rise .7s .2s cubic-bezier(.2, .7, .2, 1) both; }
+}
+`;
+}
+
+const THEME_HELP = 'Tailwind CSS is set up with the brief as theme values: bg-bg, text-ink, text-muted, bg-primary, text-on-primary, bg-accent, text-on-accent, bg-surface, border-line, font-head, font-body (in plain CSS: var(--color-primary) and so on). Use only these colours, never Tailwind\'s default ones (no gray-, slate-, blue-, indigo-, purple- or other stock colours), and no gradients between two different hues.';
+const HEADER_SCALE = 'Sizes: the header is slim (py-4): business name font-head text-xl font-semibold, links text-base text-ink hover:text-primary, the button px-5 py-2.5. Only the page headline in the hero is big.';
+const SCALE = 'Sizes: container max-w-6xl mx-auto px-6; the <section> element itself gets py-24 md:py-32 (once: blocks inside it use gap or mt-12, never py-24); h1 font-head text-5xl md:text-7xl leading-[1.05] tracking-tight; h2 font-head text-4xl md:text-5xl leading-tight; body text text-lg leading-relaxed; buttons rounded-full or rounded-lg (pick one for the whole site) with px-6 py-3, a hover state and a visible focus ring.';
+
+const LANGS = { english: 'English', slovak: 'Slovak', czech: 'Czech', german: 'German', polish: 'Polish', hungarian: 'Hungarian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', russian: 'Russian', slovensky: 'Slovak', slovenčin: 'Slovak', česk: 'Czech', deutsch: 'German' };
+const LANG_CODE = { English: 'en', Slovak: 'sk', Czech: 'cs', German: 'de', Polish: 'pl', Hungarian: 'hu', French: 'fr', Spanish: 'es', Italian: 'it', Ukrainian: 'uk', Russian: 'ru' };
+/** The site's language: one the user names ("in German"), else the one they wrote in. */
+function language(goal) {
+  const g = String(goal || '').toLowerCase();
+  const named = g.match(/\b(?:in|auf|po|v|na)\s+(english|slovak|czech|german|polish|hungarian|french|spanish|italian|ukrainian|russian|deutsch|slovensky|slovenčin\w*|česk\w*)/);
+  if (named) return LANGS[Object.keys(LANGS).find((k) => named[1].startsWith(k))];
+  if (/[äöüß]|\b(und|für|meine?|webseite|bitte)\b/.test(g)) return 'German';
+  if (/[ěřů]|\b(pro|moji|stránky)\b/.test(g)) return 'Czech';
+  if (/[ľĺŕôäýžčšťďň]|\b(pre|moju|stránku|webstránku)\b/.test(g)) return 'Slovak';
+  if (/[ąęłśźżćń]/.test(g)) return 'Polish';
+  return 'English';
+}
+
+/**
+ * Things a build doesn't catch but a visitor sees at once. They go to the same auto-repair as errors.
+ * Only what can be told for sure from the code.
+ */
+function lint(rel, code) {
+  if (!/\.(jsx|tsx|html?)$/i.test(rel)) return [];
+  const out = [];
+  const text = (h) => h.replace(/<[^>]+>|\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const m of code.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/g)) {
+    const h = text(m[1]);
+    if (FILLER.test(h)) out.push(`${rel}: the headline "${h}" is a greeting or slogan. Replace only the headline (and the line under it if it is a slogan too) with words that say what this business does for people.`);
+  }
+  if (/<form\b/.test(code) && /\.jsx$|\.tsx$/i.test(rel) && !/onSubmit=/.test(code)) out.push(`${rel}: the form does nothing when sent (the page reloads and the text is lost). Add onSubmit that calls e.preventDefault() and shows a thank-you message in place of the form (useState).`);
+  if (/lorem ipsum/i.test(code)) out.push(`${rel}: placeholder text (lorem ipsum). Write real text for this business.`);
+  return out;
+}
+
+/** A few headline options, for when the brief's headline was a greeting or a slogan. */
+function headlinePrompt(brief, goal) {
+  return `Write 4 different headlines for the first screen of this website. Each says, in plain words a customer would use, what ${brief.name || 'this business'} does for people: a concrete service, place or benefit. At most 8 words each, in ${language(goal)}. Not a greeting, not a slogan, no "your … our …".
+Business: ${brief.business || goal}
+Write them in ${language(goal)}. Reply with the 4 headlines only, one per line.`;
+}
+function pickHeadline(text) {
+  for (const raw of String(text || '').split('\n')) {
+    const h = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^["“„']|["”“']$/g, '').trim();
+    if (h && h.split(/\s+/).length <= 10 && !FILLER.test(h) && !/headline/i.test(h)) return h;
+  }
+  return '';
+}
+
+/** What step i asks for. vite: a React project with npm; otherwise one index.html with Tailwind from a CDN. */
+function stepPrompt(goal, brief, list, i, { vite = true, year = new Date().getFullYear() } = {}) {
+  const s = list[i];
+  const plan = list.map((x, k) => `${k + 1}. ${x.title}${k < i ? '  (done)' : k === i ? '  <- now' : ''}`).join('\n');
+  const links = [...brief.sections.map((k) => `#${k}`), '#contact'].join(', ');
+  let what, files;
+  if (s.kind === 'setup') {
+    what = `The header of the site: ${brief.name ? `the name "${brief.name}"` : 'the business name (never the headline)'} in font-head with a small lucide icon that fits the business, links to the sections (${links}), and one primary button for the main action. It stays at the top when scrolling (sticky top-0 z-50, bg-bg with a border-line bottom border). One row, left to right:
+1. the name with the icon
+2. on wide screens the links in a row: <nav className="hidden md:flex items-center gap-6">
+3. the main button: className includes "hidden md:inline-flex"
+4. on phones only, a menu button: className="md:hidden", aria-label, Menu and X icons
+When the menu is open, a panel under the bar shows the same links stacked (absolute top-full left-0 right-0 md:hidden bg-bg border-b border-line, each link block py-3), and tapping a link closes it. Plain <a href="#…"> links: this is one page, no router.`;
+    files = vite
+      ? 'Files: src/components/Header.jsx (the menu button uses useState) and src/App.jsx that renders <Header /> and an empty <main>. package.json, vite.config.js, index.html, src/main.jsx, src/index.css and src/theme.css already exist: don\'t write them.'
+      : 'Files: the COMPLETE index.html with the header inside <body> before <main>, and script.js for the menu button (it also calls lucide.createIcons()). Keep everything already in <head>.';
+  } else {
+    const headline = s.kind !== 'hero' ? '' : brief.headline ? `\nUse this headline: "${brief.headline}".` : '\nWrite a specific headline about what this business does for people (at most 8 words): plain words a customer would say, not a greeting and not a slogan.';
+    what = `${s.variant}${headline}${s.tone ? `\n${TONE[s.tone]}` : ''}${s.kind === 'contact' ? ` The footer has ${s.tone === 'primary' ? 'bg-ink text-bg' : 'bg-primary text-on-primary'}.` : ''}`.replace('© YEAR', `© ${year}`);
+    const id = s.kind === 'hero' ? 'top' : s.kind;
+    files = vite
+      ? `Files: src/components/${pascal(s.kind)}.jsx (a <section id="${id}">${s.kind === 'contact' ? ', plus src/components/Footer.jsx' : ''}) and the COMPLETE updated src/App.jsx that renders it after the parts already there. Keep everything that already works.`
+      : `Files: the COMPLETE updated index.html with the new <section id="${id}"> added after the parts already there. Keep everything that already works, including <head>.`;
+  }
+  // icons that fit this business first: small models copy the example
+  const ic = KIND_ICONS[brief.kind] || KIND_ICONS.other;
+  const icons = vite
+    ? `src/App.jsx only exports the page: export default function App() { … }. src/main.jsx already renders it, so never call createRoot in App.jsx. No other packages than react and lucide-react (no router).
+Icons: import { ${ic[0]}, ${ic[1]} } from 'lucide-react'; then <${ic[0]} size={22} strokeWidth={1.75} aria-hidden="true" />.`
+    : 'Icons: <i data-lucide="name"></i> with kebab-case names, e.g. <i data-lucide="map-pin"></i>.';
+  return `We are building a website step by step: "${goal}"
+
+Design brief (follow it exactly):
+${briefText(brief)}
+
+Steps:
+${plan}
+
+Do ONLY step ${i + 1} of ${list.length} now: ${s.title}.
+${what}
+${files}
+${THEME_HELP}
+${s.kind === 'setup' ? HEADER_SCALE : SCALE}
+${icons} Only these icons exist: ${(vite ? [...ic, ...ICONS.filter((n) => !ic.includes(n))] : [...ic, ...ICONS.filter((n) => !ic.includes(n))].map(kebab)).join(', ')}. Pick ones that fit a ${brief.kind === 'other' ? 'business like this' : { food: 'bakery or café', health: 'medical practice', work: 'creative studio', trade: 'craft business' }[brief.kind] || 'business like this'}.
+The main action of this site: ${KIND_ACTION[brief.kind] || KIND_ACTION.other}.
+Write real, specific text for this business, all of it in ${language(goal)}, with prices in the local currency. No emojis as icons. Cards only for repeated items (products, people, quotes), never a card inside a card, and no boxes, badges or cards in the hero. Form fields have their label above them and the right type and autocomplete (email, tel, name); the form handles onSubmit with e.preventDefault() and then shows a thank-you message (role="status") instead of the form; the submit button names what happens. Phone numbers are tel: links, emails mailto: links, and every button leads somewhere (the main action goes to #contact). Reply with one short sentence, then the COMPLETE content of every file, each in a code block labelled with its path.${i === list.length - 1 ? ' This is the last step: make sure the whole page works on phones too.' : ''}`;
+}
+
+function fontsUrl(brief) {
+  const fam = (f) => f.replace(/ /g, '+');
+  return `https://fonts.googleapis.com/css?family=${fam(brief.fonts.head)}:400,500,600,700|${fam(brief.fonts.body)}:400,500,600,700&subset=latin-ext&display=swap`;
+}
+
+/** The project files that are only setup, written by Glazecode so the model spends its effort on the site. */
+function scaffold(brief, { title = 'Website', lang = 'en', vite = true } = {}) {
+  const safeTitle = title.replace(/[<>&"]/g, '');
+  const about = (brief.business || '').replace(/[<>&"]/g, '').replace(/\s+/g, ' ').trim();
+  const description = about.length > 155 ? `${about.slice(0, 154).replace(/\s+\S*$/, '')}…` : about;
+  const meta = description ? `
+    <meta name="description" content="${description}" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${description}" />` : '';
+  const headLinks = `    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="${fontsUrl(brief)}" />`;
+  if (!vite) {
+    const theme = themeCss(brief).split('\n').map((l) => (l ? `      ${l}` : l)).join('\n');
+    return {
+      'index.html': `<!doctype html>
+<html lang="${lang}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle}</title>${meta}
+${headLinks}
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@${TAILWIND.split('.')[0]}"></script>
+    <style type="text/tailwindcss">
+${theme}
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <script src="https://unpkg.com/lucide@${LUCIDE}/dist/umd/lucide.min.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>
+`,
+      'script.js': 'lucide.createIcons();\n',
+    };
+  }
+  const name = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'website';
+  const pkg = {
+    name, private: true, version: '0.1.0', type: 'module',
+    scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' },
+    dependencies: { react: '^18.3.1', 'react-dom': '^18.3.1', 'lucide-react': `^${LUCIDE}` },
+    devDependencies: { vite: '^5.4.0', '@vitejs/plugin-react': '^4.3.0', tailwindcss: `^${TAILWIND}`, '@tailwindcss/vite': `^${TAILWIND}` },
+  };
+  return {
+    'package.json': `${JSON.stringify(pkg, null, 2)}\n`,
+    'vite.config.js': "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\nimport tailwindcss from '@tailwindcss/vite';\n\nexport default defineConfig({\n  plugins: [react(), tailwindcss()],\n});\n",
+    'index.html': `<!doctype html>
+<html lang="${lang}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="${brief.colours.background}" />
+    <title>${safeTitle}</title>${meta}
+${headLinks}
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+`,
+    'src/main.jsx': "import React from 'react';\nimport ReactDOM from 'react-dom/client';\nimport App from './App.jsx';\nimport './index.css';\n\nReactDOM.createRoot(document.getElementById('root')).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);\n",
+    'src/index.css': '@import "tailwindcss";\n@import "./theme.css";\n',
+    'src/theme.css': themeCss(brief),
+    'src/App.jsx': 'export default function App() {\n  return <main />;\n}\n',
+  };
+}
+
+/**
+ * Mistakes small models make in React files that code can repair: an icon used but never imported,
+ * and a router Link on a one-page site that has no router.
+ */
+// index just past the closing tag of the element whose opening tag starts at `at`
+function closeOf(code, at) {
+  const name = (code.slice(at).match(/^<([A-Za-z][\w.]*)/) || [])[1];
+  if (!name) return -1;
+  const re = new RegExp(`<(/?)${name.replace('.', '\\.')}\\b(?:=>|[^>])*?(/?)>`, 'g');
+  re.lastIndex = at;
+  let depth = 0;
+  for (let m; (m = re.exec(code));) {
+    if (m[2]) { if (depth === 0) return re.lastIndex; continue; }
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return re.lastIndex;
+  }
+  return -1;
+}
+
+function lintHeadings(rel, code, others) {
+  const h2 = (c) => ((c.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/) || [])[1] || '').replace(/<[^>]+>|\{[^}]*\}/g, '').trim();
+  const mine = h2(code);
+  if (!mine) return [];
+  const same = Object.entries(others).find(([r, c]) => r.toLowerCase() !== rel.toLowerCase() && h2(c) === mine);
+  return same ? [`${rel}: its heading "${mine}" is the same as in ${same[0]}. Write a heading that says what this section is about.`] : [];
+}
+
+function repairJsx(rel, code, exists = null) {
+  if (!/\.[jt]sx$/i.test(rel)) return code;
+  let out = code;
+  // a section imported before the step that writes it: leave it out until it exists
+  if (exists) {
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')).split('/') : [];
+    const target = (spec) => spec.split('/').reduce((p, part) => (part === '.' ? p : part === '..' ? p.slice(0, -1) : [...p, part]), dir).join('/');
+    const found = (base) => (/\.\w+$/.test(base) ? exists(base) : ['.jsx', '.tsx', '.js', '/index.jsx', '/index.js'].some((e) => exists(base + e)));
+    const gone = [];
+    out = out.replace(/^import\s+(\w+)\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*\r?\n/gm, (line, name, spec) => {
+      if (!/(^|\/)components\//.test(spec) || found(target(spec))) return line;
+      gone.push(name);
+      return '';
+    });
+    for (const name of gone) out = out.replace(new RegExp(`^[ \\t]*<${name}\\b[^>]*/>[ \\t]*\\r?\\n`, 'gm'), '').replace(new RegExp(`<${name}\\b[^>]*/>`, 'g'), '');
+  }
+  if (/from ['"]react-router(-dom)?['"]/.test(out) && !/<(BrowserRouter|Routes|Route)\b/.test(out)) {
+    out = out.replace(/^import [^;\n]*from ['"]react-router(-dom)?['"];?[ \t]*\r?\n/m, '')
+      .replace(/<Link(\s[^>]*?)\bto=/g, '<a$1href=').replace(/<\/Link>/g, '</a>');
+  }
+  // Tailwind's stock colours instead of the brief's: greys become text, muted text, surface and lines; any hue the primary
+  out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
+    const c = cls.replace(/(^|\s)((?:[\w-]+:)*)(text|bg|border|ring|divide|from|via|to)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(\d{2,3})(\/\d+)?(?=\s|$)/g, (m, sp, pre, kind, hue, n, alpha) => {
+      const grey = /slate|gray|zinc|neutral|stone/.test(hue);
+      let to;
+      if (kind === 'border' || kind === 'divide') to = grey ? 'line' : 'primary';
+      else if (kind === 'text') to = grey ? (Number(n) >= 600 ? 'ink' : 'muted') : 'primary';
+      else if (kind === 'bg') to = grey ? (Number(n) <= 300 ? 'surface' : Number(n) >= 800 ? 'ink' : 'muted') : 'primary';
+      else to = grey ? 'surface' : 'primary';
+      return `${sp}${pre}${kind}-${to}${alpha || ''}`;
+    });
+    return c === cls ? all : `className=${q}${c}${q}`;
+  });
+  // the text colour that belongs to an element's own background (and classes that don't exist, like text-on-surface)
+  out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
+    // a white card is the brief's card colour, so it suits dark designs too
+    let c = cls.replace(/(^|\s)bg-white(?=\s|$)/, '$1bg-surface').replace(/(^|\s)text-on-(surface|bg|ink|muted)\b/g, '$1text-ink');
+    const bg = (c.match(/(?:^|\s)bg-(primary|accent|surface|bg)(?=\s|$)/) || [])[1];
+    if (bg) {
+      // its own text colour too: otherwise it inherits the parent's, e.g. white text from a dark hero
+      const right = bg === 'primary' ? 'text-on-primary' : bg === 'accent' ? 'text-on-accent' : 'text-ink';
+      const own = /(^|\s)text-(white|black|ink|on-primary|on-accent|primary|accent|bg|surface)(?=\s|$)/;
+      c = own.test(c) ? c.replace(own, `$1${right}`) : `${c} ${right}`;
+    }
+    // a centred column centres its text as well
+    if (/(^|\s)flex-col(\s|$)/.test(c) && /(^|\s)items-center(\s|$)/.test(c) && !/(^|\s)text-(left|center|right)(\s|$)/.test(c)) c += ' text-center';
+    return c === cls ? all : `className=${q}${c}${q}`;
+  });
+  // text-on-primary is only readable on bg-primary (same for accent): elsewhere it is the normal text colour
+  out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
+    let c = cls;
+    for (const k of ['primary', 'accent']) if (!new RegExp(`(^|[\\s"'\`])bg-${k}(?=[\\s"'\`])`).test(code) && new RegExp(`(^|\\s)(hover:)?text-on-${k}\\b`).test(c) && !new RegExp(`(^|\\s)bg-${k}\\b`).test(c)) c = c.replace(new RegExp(`(^|\\s)text-on-${k}(/\\d+)?\\b`, 'g'), '$1text-ink').replace(new RegExp(`(^|\\s)hover:text-on-${k}(/\\d+)?\\b`, 'g'), `$1hover:text-${k}`);
+    // a full-size decoration layer goes behind the content, never on top of the text
+    if (/(^|\s)absolute(\s|$)/.test(c) && /(^|\s)inset-0(\s|$)/.test(c) && !/(^|\s)-?z-/.test(c)) c += ' -z-10 pointer-events-none';
+    return c === cls ? all : `className=${q}${c}${q}`;
+  });
+  // section spacing belongs on the <section>, once; inside it, the same padding repeated leaves big empty bands
+  const big = /(^|\s)(?:md:|lg:)?py-(2[0-9]|3[0-9]|4[0-9])(?=\s|$)/g;
+  const sections = [...out.matchAll(/<section\b[^>]*>/g)];
+  if (sections.length === 1) {
+    let inner = 0;
+    out = out.replace(/<(\w+)(\s[^>]*?)className=(["'`])([^"'`]*)\3/g, (all, tag, mid, q, cls) => {
+      if (tag === 'section') return all;
+      if (!big.test(cls)) return all;
+      big.lastIndex = 0;
+      inner++;
+      const c = `${cls.replace(big, '').replace(/\s+/g, ' ').trim()}${inner > 1 && !/(^|\s)mt-/.test(cls) ? ' mt-16' : ''}`;
+      return `<${tag}${mid}className=${q}${c}${q}`;
+    });
+    if (inner) out = out.replace(/<section\b([^>]*?)className=(["'`])([^"'`]*)\2/, (all, mid, q, cls) => (big.test(cls) ? all : `<section${mid}className=${q}${cls} py-24 md:py-32${q}`));
+    big.lastIndex = 0;
+  }
+  // phone numbers and emails in the text become links you can tap; links to nowhere go to the contact section
+  out = out.replace(/(<a\b[^>]*>[\s\S]*?<\/a>)|>([^<>{}]*)(?=<)/g, (all, link, text) => {
+    if (link || !text || !text.trim()) return all;
+    const t = text
+      .replace(/(\+\d{1,3}(?:[ \u00a0-]?\d{2,4}){2,4})/g, (n) => `<a href="tel:${n.replace(/[^\d+]/g, '')}" className="underline underline-offset-4">${n}</a>`)
+      .replace(/\b([\w.+-]+@[\w-]+\.[\w.]{2,})\b/g, '<a href="mailto:$1" className="underline underline-offset-4">$1</a>');
+    return `>${t}`;
+  });
+  out = out.replace(/href=(["'])#\1/g, 'href="#contact"');
+  // the phone menu closes when a link in it is tapped (else it stays open over the page)
+  const toggle = /Header\.[jt]sx$/.test(rel) && out.match(/const\s*\[\s*(\w+)\s*,\s*(set\w+)\s*\]\s*=\s*useState\(\s*false\s*\)/);
+  if (toggle) toggle.splice(1, 2, toggle[2], toggle[1]);
+  if (toggle) {
+    out = out.replace(/<a\b(?![^>]*onClick)([^>]*\bhref=["']#[^"']*["'][^>]*)>/g, `<a$1 onClick={() => ${toggle[1]}(false)}>`);
+    // the menu button is for phones: shown below md, hidden from md up (models often swap this)
+    out = out.replace(/<button\b(?:=>|[^>])*>/g, (tag) => {
+      if (!tag.includes(`${toggle[1]}(`)) return tag;
+      const t = tag.replace(/\bhidden md:(inline-flex|flex|block|inline-block)\b/, 'md:hidden');
+      return /\bmd:hidden\b/.test(t) ? t : t.replace(/className="/, 'className="md:hidden ');
+    });
+    // no row of links for wide screens: the menu panel becomes that row from md up
+    if (!/\bhidden md:flex\b/.test(out)) {
+      out = out.replace(new RegExp(`className=\\{\`([^\`]*)\\$\\{\\s*${toggle[2]}\\s*\\?`), (m, pre) => m.replace(pre, `${pre.trimEnd()} md:static md:flex md:items-center md:gap-2 md:border-0 md:bg-transparent `));
+    }
+  }
+  if ((out.match(/<section\b/g) || []).length === 1) {
+    const open = out.match(/<section\b[^>]*className="([^"]*)"[^>]*>/);
+    if (open && /(^|\s)container(\s|$)/.test(open[1]) && /(^|\s)bg-/.test(open[1])) {
+      const cls = open[1].split(/\s+/);
+      const inner = cls.filter((c) => /^(container|flex|grid|flex-col|md:flex-row|lg:flex-row|items-\S+|justify-\S+|gap-\S+|md:gap-\S+|text-center|grid-cols-\S+|md:grid-cols-\S+|lg:grid-cols-\S+)$/.test(c));
+      const outer = cls.filter((c) => !inner.includes(c));
+      const tag = open[0].replace(open[1], outer.join(' '));
+      const end = out.lastIndexOf('</section>');
+      out = out.slice(0, open.index) + tag + `<div className="${inner.join(' ')}">` + out.slice(open.index + open[0].length, end) + '</div>' + out.slice(end);
+    }
+  }
+  // quotes set like headlines take a whole screen each
+  out = out.replace(/<blockquote\b[^>]*className="([^"]*)"/g, (tag, cls) => (/(^|\s)(md:|lg:)?text-([3-9]xl)\b/.test(cls)
+    ? tag.replace(cls, `${cls.replace(/(^|\s)(md:|lg:)?text-([2-9]xl)\b/g, '').replace(/\s+/g, ' ').trim()} text-xl md:text-2xl`)
+    : tag));
+  // the page has one h1, the headline in the hero; the brand in the header links to the top instead
+  if (/Header\.[jt]sx$/.test(rel)) out = out.replace(/<h1\b([^>]*)>([\s\S]*?)<\/h1>/g, (m, attrs, inner) => `<a href="#top"${attrs}>${inner}</a>`);
+  // nothing smaller than 14px
+  out = out.replace(/className=("[^"]*"|'[^']*'|\{`[^`]*`\})/g, (m) => m.replace(/(^|[\s"'`:])text-xs\b/g, '$1text-sm'));
+  // form fields: the right keyboard on phones and autofill (type and autocomplete)
+  out = out.replace(/<input\b(?:=>|[^>])*>/g, (tag) => {
+    const attr = (n) => (tag.match(new RegExp(`\\b${n}=["']([^"']*)["']`)) || [])[1] || '';
+    const type = attr('type').toLowerCase();
+    if (type && !['text', 'email', 'tel'].includes(type)) return tag;
+    const hint = `${attr('name')} ${attr('id')} ${attr('placeholder')}`.toLowerCase();
+    const mail = type === 'email' || /e-?mail/.test(hint);
+    const phone = type === 'tel' || /phone|tel\b|telefon|mobil/.test(hint);
+    const kind = mail && !phone ? 'email' : phone && !mail ? 'tel' : !type || type === 'text' ? (/^(full[-_ ]?)?name$/.test(attr('name') || attr('id')) ? 'name' : '') : '';
+    if (!kind) return tag;
+    let t = tag;
+    if (kind !== 'name' && !type) t = t.replace(/^<input\b/, `<input type="${kind}"`);
+    if (!/\bautoComplete=/.test(t)) t = t.replace(/^<input\b/, `<input autoComplete="${kind}"`);
+    return t;
+  });
+  // "→" after button and link text
+  out = out.replace(/\s*(→|->)\s*(?=<\/(a|button)>)/g, '');
+  // dark text inside a block that has its own dark or coloured background (often the footer)
+  const ON = { primary: 'on-primary', ink: 'bg', accent: 'on-accent' };
+  for (const [bg, on] of Object.entries(ON)) {
+    const re = new RegExp(`<(\\w+)\\b[^>]*className="(?:[^"]*\\s)?bg-${bg}(?:\\s|")`, 'g');
+    for (let m; (m = re.exec(out));) {
+      const end = closeOf(out, m.index);
+      if (end < 0) continue;
+      let inner = out.slice(m.index, end);
+      // leave light cards inside it alone
+      const keep = [];
+      for (let k, kr = /<\w+\b[^>]*className="(?:[^"]*\s)?bg-(?:surface|bg)(?:\s|")/g; (k = kr.exec(inner));) {
+        const e = closeOf(inner, k.index);
+        if (e > 0) { keep.push(inner.slice(k.index, e)); inner = inner.slice(0, k.index) + `\u0000${keep.length - 1}\u0000` + inner.slice(e); kr.lastIndex = k.index + 3; }
+      }
+      inner = inner.replace(/className="([^"]*)"/g, (c, cls) => `className="${cls
+        .replace(/(^|\s)text-(ink|muted)(?=\s|$)/g, `$1text-${on}`)
+        .replace(/(^|\s)hover:text-(primary|ink|on-primary|bg|on-accent)(?=\s|$)/g, (h, sp) => `${sp}hover:text-${bg === 'accent' ? on : 'accent'}`)}"`);
+      inner = inner.replace(/\u0000(\d+)\u0000/g, (x, n) => keep[n]);
+      out = out.slice(0, m.index) + inner + out.slice(end);
+      re.lastIndex = m.index + 1;
+    }
+  }
+  // a copy of the header's phone menu inside another section (models copy the file they just saw)
+  const menuCopy = !/Header\.[jt]sx$/.test(rel) && /\bMenu\b[^;]*from 'lucide-react'/.test(out) && out.match(/const\s*\[\s*(\w+)\s*,\s*(set\w+)\s*\]\s*=\s*useState\(\s*false\s*\)/);
+  if (menuCopy) {
+    const [, v, set] = menuCopy;
+    for (let b, br = /<button\b(?:=>|[^>])*>/g; (b = br.exec(out));) {
+      if (!b[0].includes(`${set}(!${v})`)) continue;
+      const e = closeOf(out, b.index);
+      if (e > 0) { out = out.slice(0, b.index) + out.slice(e); br.lastIndex = b.index; }
+    }
+    const open = out.search(new RegExp(`\\{\\s*${v}\\s*&&\\s*\\(`));
+    if (open >= 0) {
+      let depth = 0, i = open;
+      for (; i < out.length; i++) { if (out[i] === '{') depth++; else if (out[i] === '}' && --depth === 0) break; }
+      if (/href="#/.test(out.slice(open, i))) out = out.slice(0, open) + out.slice(i + 1);
+    }
+  }
+  const known = new Set(ICONS);
+  const declared = new Set();
+  for (const m of out.matchAll(/import\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from/g)) {
+    if (m[1]) declared.add(m[1]);
+    for (const n of (m[2] || '').split(',')) { const k = n.trim().split(/\s+as\s+/).pop(); if (k) declared.add(k); }
+  }
+  for (const m of out.matchAll(/\b(?:function|const|let|class)\s+([A-Z]\w*)/g)) declared.add(m[1]);
+  const missing = [...new Set([...out.matchAll(/<([A-Z][A-Za-z0-9]*)\b/g)].map((m) => m[1]))].filter((n) => known.has(n) && !declared.has(n));
+  if (!missing.length) return out;
+  const lucide = /import\s*\{([^}]*)\}\s*from\s*['"]lucide-react['"];?/;
+  if (lucide.test(out)) return out.replace(lucide, (all, names) => `import { ${[...names.split(',').map((n) => n.trim()).filter(Boolean), ...missing].join(', ')} } from 'lucide-react';`);
+  const imports = [...out.matchAll(/^import .*$/gm)];
+  const at = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].length + 1 : 0;
+  return `${out.slice(0, at)}import { ${missing.join(', ')} } from 'lucide-react';\n${out.slice(at)}`;
+}
+
+/** Files a website step needs in full; the others are only listed, so small models keep room to answer. */
+function stepFiles(list, i, vite = true) {
+  if (!vite) return ['index.html', 'script.js'];
+  const part = (k) => `src/components/${pascal(k === 'setup' ? 'header' : k)}.jsx`;
+  // the part before (to match its style) and this step's own part (when an error in it is being repaired)
+  const own = [part(list[i].kind), ...(list[i].kind === 'contact' ? ['src/components/Footer.jsx'] : [])];
+  return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
+}
+
+module.exports = { lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };

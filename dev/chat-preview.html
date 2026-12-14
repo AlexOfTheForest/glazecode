@@ -24,6 +24,7 @@ window.__mockHost = (m) => {
     __emit({ type: 'modes', mode, agents: agentsMock });
     __emit({ type: 'model', model: 'qwen2.5-coder:14b', host: 'localhost:11434' });
     if (location.search.includes('update')) setTimeout(() => __emit({ type: 'update', version: '0.4.0', current: '0.3.0' }), 300);
+    if (location.search.includes('design')) setTimeout(() => __emit({ type: 'notice', text: 'Design: warm and personal · Gloock + Albert Sans · #145c7a on #f2f6f8', design: { name: 'Bäckerei Graz', colours: { background: '#f2f6f8', text: '#1b1b1b', primary: '#145c7a', accent: '#f4b942', surface: '#e2ece7' }, sections: ['Menu', 'About', 'Reviews'] } }), 300);
     __emit({ type: 'context', editor: 'stats.ts:12-18', includeEditor: true, attachments: ['types.ts'] });
     if (location.hash === '#plan') {
       __emit({ type: 'user', text: 'make a website about dog breeds with facts and a quiz', contextLabels: [] });

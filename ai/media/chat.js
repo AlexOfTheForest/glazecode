@@ -647,7 +647,20 @@
         setBusy(true); toBottom(true);
         break;
       }
-      case 'notice': messagesEl.appendChild(h('div', 'msg notice', `<div class="text">${inline(m.text)}</div>`)); toBottom(true); break;
+      case 'notice': {
+        const n = h('div', 'msg notice', `<div class="text">${inline(m.text)}</div>`);
+        // a website's design brief: its colours as swatches, so it's clear this site got a look of its own
+        if (m.design && m.design.colours) {
+          const hex = (c) => (/^#[0-9a-f]{3,8}$/i.test(c) ? c : 'transparent');
+          const c = m.design.colours;
+          const roles = [['background', c.background], ['text', c.text], ['primary', c.primary], ['accent', c.accent], ['surface', c.surface]];
+          const parts = m.design.sections && m.design.sections.length ? `<span class="parts">${m.design.sections.map((s) => esc(String(s))).join(' · ')}</span>` : '';
+          n.querySelector('.text').appendChild(h('div', 'swatches', roles.map(([r, v]) => `<span class="sw" style="background:${hex(v)}" title="${esc(r)} ${esc(String(v))}"></span>`).join('') + parts));
+        }
+        messagesEl.appendChild(n);
+        toBottom(true);
+        break;
+      }
       case 'prefill': input.value = m.text || ''; autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); break;
       case 'cleared': messagesEl.innerHTML = ''; current = null; setBusy(false); setEmpty(); break;
       case 'focus': input.focus(); break;

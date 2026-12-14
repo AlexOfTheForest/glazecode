@@ -170,6 +170,9 @@ textarea::placeholder { color: #5c5750; }
 .msg.summary summary span { font: 11px var(--mono); color: var(--accent); }
 .msg.summary summary i { font-style: normal; font-size: 11px; color: var(--muted); }
 .msg.summary .prose { margin-top: 8px; font-size: 12px; color: var(--fg); }
+.msg.notice .swatches { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.msg.notice .swatches .sw { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(128, 128, 128, .35); }
+.msg.notice .swatches .parts { flex-basis: 100%; margin-top: 2px; }
 .msg.notice .text .spin { display: inline-block; vertical-align: -1px; margin-right: 7px; }
 .send { flex: none; width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; background: var(--accent); }
 .send:hover { background: #bba3f6; }

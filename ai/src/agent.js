@@ -131,6 +131,7 @@ const LANG_EXT = {
   scss: ['scss'], json: ['json'], python: ['py'], py: ['py'], vue: ['vue'], svelte: ['svelte'], markdown: ['md'], md: ['md'],
 };
 const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log)$/i;
+const BARE_PATH = /^(?:[\w@.\-]+\/)+[\w@.\-]+\.(?:jsx?|tsx?|mjs|cjs|html?|css|scss|json|vue|svelte)$/i;
 const NAME_RE = /[\w@\-/]+\.(?:jsx?|tsx?|mjs|cjs|html?|css|scss|json|py|md|vue|svelte)\b/gi;
 
 /**
@@ -147,6 +148,7 @@ function inferPath(b, { hints = [], resolve = (x) => x } = {}) {
   if (lines.length < 2 && !b.closed) return undefined;
   const m = (lines[0] || '').trim().match(/^(?:\/\/|#|\/\*|<!--|--)\s*(?:file(?:name)?:?\s*)?([\w@.\-/\\]+\.\w+)\s*(?:\*\/|-->)?$/i);
   if (m && okExt(m[1])) return resolve(m[1]);
+  if (BARE_PATH.test((lines[0] || '').trim()) && okExt(lines[0].trim())) return resolve(lines[0].trim());
   const names = (b.before || '').match(NAME_RE) || [];
   for (let i = names.length - 1; i >= 0; i--) if (okExt(names[i])) return resolve(names[i]);
   if (!b.closed) return undefined;
@@ -208,6 +210,14 @@ class AgentRun {
       const found = files.extractFiles(text);
       if (found.some((f) => /\.html?$/i.test(f.path))) for (const f of found) await this.applyWhole(f.path, f.content);
     }
+    // repairs that look at other files run once the whole answer is on disk
+    if (this.opts.repair) {
+      for (const st of this.files.values()) {
+        const now = st.doc.getText();
+        const fixed = this.opts.repair(st.rel, now);
+        if (fixed !== now) { await this.write(st, fixed); await this.complete(st); }
+      }
+    }
     return [...this.files.values()].map((s) => ({ path: s.rel, added: s.added, removed: s.removed, isNew: s.isNew }));
   }
 
@@ -220,7 +230,9 @@ class AgentRun {
       if (!rel) continue;
       const st = this.files.get(rel) || await this.open(rel, i);
       if (!st) return;
-      if (b.content !== st.written) await this.write(st, b.content);
+      // the path written as the first line inside the block is a label, not code
+      const content = BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content;
+      if (content !== st.written) await this.write(st, content);
       if ((b.closed || final) && !st.done) await this.complete(st);
     }
   }
