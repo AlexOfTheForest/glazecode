@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="docs/glazecode-showcase.mp4"><img src="docs/showcase-poster.jpg" width="760" alt="Glazecode tour: first start, the Agent building a page on a local model, settings, GitHub"></a><br>
-  <sub>1:26 with sound, recorded in the app. The AI here is llama3.1:8b running on the same PC; the wait is sped up.</sub>
+  <sub>1:10 with music, recorded in the app. The AI here is llama3.1:8b running on the same PC; the wait is sped up. The music is made for this video.</sub>
 </p>
 
 ---
