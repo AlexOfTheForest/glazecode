@@ -68,7 +68,7 @@ If Windows shows *"Windows protected your PC"*, that's because the download is n
 
 ## Updates
 
-When a new version is out, an **Update to x.y.z** button appears in the status bar and on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. Nothing installs without your click, and you can switch the check off with `glazecode.update.checkAutomatically`.
+Glazecode checks for a new version a few seconds after every start. When one is out, you see it right away: a **New version available** strip with an **Update** button at the top of the chat, a badge on the chat icon, an **Update to x.y.z** button at the left of the status bar, and a card on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. Nothing installs without your click, and you can turn update checks and notices off in Settings → App → **Check for updates and show them**.
 
 ## Connect your model (2 minutes)
 
@@ -173,7 +173,7 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 **Code signing (optional):** add the repository secrets `SIGN_CERT_PFX_BASE64` and `SIGN_CERT_PASSWORD`, and releases are signed automatically. That removes the SmartScreen warning over time. Free options for open-source projects include [SignPath Foundation](https://signpath.org).
 
-**Releasing:** bump `version` in `brand.json`, then push a tag such as `v0.2.0`. GitHub Actions builds the installer, portable zip and `SHA256SUMS.txt`, attests their provenance, and publishes a Release. Everyone's in-app updater offers it within 6 hours.
+**Releasing:** bump `version` in `brand.json`, then push a tag such as `v0.2.0`. GitHub Actions builds the installer, portable zip and `SHA256SUMS.txt`, attests their provenance, and publishes a Release. Everyone sees it the next time they open Glazecode (or within 6 hours if it's already open).
 
 **Renaming:** the product name, data folder, GitHub repo and installer ID all come from `brand.json`.
 

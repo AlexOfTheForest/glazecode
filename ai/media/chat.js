@@ -15,6 +15,7 @@
   const ARROW_UP = '<svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>';
   const STOP = '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>';
   const ICON = {
+    update: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 11V5M5.5 7.5 8 5l2.5 2.5"/></svg>',
     agent: '<svg viewBox="0 0 16 16"><path d="M6 4.5 2.5 8 6 11.5M10 4.5 13.5 8 10 11.5"/></svg>',
     ask: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.2H7l-3 2.6v-2.6H2.5z"/></svg>',
     team: '<svg viewBox="0 0 16 16"><circle cx="5.5" cy="5.5" r="2"/><circle cx="11" cy="6" r="1.6"/><path d="M1.8 13c.5-2.2 1.9-3.4 3.7-3.4s3.2 1.2 3.7 3.4M9.6 9.8c.4-.2.9-.3 1.4-.3 1.5 0 2.6 1 3 2.9"/></svg>',
@@ -39,6 +40,13 @@
 
   const app = $('#app');
   app.innerHTML = `
+    <div class="update" id="update" hidden>
+      <span class="up-ico">${ICON.update}</span>
+      <span class="up-text"><b id="upTitle"></b><span id="upSub"></span></span>
+      <button class="link" id="upNotes">What's new</button>
+      <button class="up-go" id="upGo">Update</button>
+      <button class="up-x" id="upLater" title="Later (shows again next time you open Glazecode)">×</button>
+    </div>
     <main id="scroll">
       <section class="empty" id="empty">
         <h1 id="emptyTitle">Ask about your code</h1>
@@ -65,6 +73,20 @@
       <div class="menu" id="menu" role="listbox" hidden></div>
       <div class="sentto" id="sentto"></div>
     </footer>`;
+
+  let updateVersion = null;
+  $('#upGo').addEventListener('click', () => send({ type: 'update' }));
+  $('#upNotes').addEventListener('click', () => send({ type: 'updateNotes' }));
+  $('#upLater').addEventListener('click', () => send({ type: 'updateLater', version: updateVersion }));
+  function showUpdate(m) {
+    updateVersion = m.version;
+    $('#update').hidden = !m.version;
+    if (!m.version) return;
+    $('#upTitle').textContent = m.busy ? 'Updating Glazecode…' : 'New version available';
+    $('#upSub').textContent = m.busy ? `Downloading and checking ${m.version}` : `${m.version} · you have ${m.current || 'an older one'}`;
+    $('#upGo').disabled = !!m.busy;
+    $('#upGo').textContent = m.busy ? 'Updating…' : 'Update';
+  }
 
   const input = $('#input');
   const sendBtn = $('#send');
@@ -644,6 +666,7 @@
         if (m.plan.state !== 'running') setBusy(false);
         break;
       }
+      case 'update': showUpdate(m); break;
       case 'recent': {
         const list = $('#recentList');
         list.innerHTML = '';

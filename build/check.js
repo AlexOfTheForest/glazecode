@@ -243,6 +243,17 @@ const server = http.createServer((req, res) => {
     const { newer } = require(path.join(ai, 'src', 'updater.js'));
     newer('0.2.0', '0.1.9') && newer('1.10.0', '1.9.3') && !newer('0.1.0', '0.1.0') && !newer('0.1.0', '0.2.0')
       ? ok('updater version comparison') : bad('updater version comparison');
+    {
+      const upSrc = fs.readFileSync(path.join(ai, 'src', 'updater.js'), 'utf8');
+      const chatSrc = fs.readFileSync(path.join(ai, 'src', 'chat.js'), 'utf8');
+      const chatUi = fs.readFileSync(path.join(ai, 'media', 'chat.js'), 'utf8');
+      /setTimeout\(\(\) => auto\(\) && check\(false\), \d{4}\)/.test(upSrc) && /StatusBarAlignment\.Left/.test(upSrc)
+        ? ok('updater: checks a few seconds after every start, button at the left of the status bar') : bad('updater: start check');
+      /updater\.onDidChange\(\(\) => this\.pushUpdate\(\)\)/.test(chatSrc) && /view\.badge/.test(chatSrc) && /case 'update': showUpdate\(m\)/.test(chatUi)
+        ? ok('updater: the chat shows an Update banner and a badge') : bad('updater: chat banner wiring');
+      /affectsConfiguration\('glazecode\.update\.checkAutomatically'\)[\s\S]{0,120}available = null/.test(upSrc)
+        ? ok('updater: switching checks off hides an update that was already found') : bad('updater: off switch');
+    }
     const F = require(path.join(ai, 'src', 'files.js'));
     const ans = 'Here you go:\n```html index.html\n<h1>Hi</h1>\n```\n```css:css/style.css\nh1{}\n```\n```js title="script.js"\nalert(1)\n```';
     const ex = F.extractFiles(ans).map((f) => f.path).join(',');

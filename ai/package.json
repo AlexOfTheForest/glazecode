@@ -461,7 +461,7 @@
         "glazecode.update.checkAutomatically": {
           "type": "boolean",
           "default": true,
-          "description": "Check GitHub Releases for a new Glazecode version at startup and every 6 hours (one small request to api.github.com, shown in the traffic log). Nothing is installed without your click."
+          "description": "Check GitHub Releases for a new Glazecode version a few seconds after every start and every 6 hours (one small request to api.github.com, shown in the traffic log), and show an Update button when there is one. Off: no checks and no update notices. Nothing is installed without your click."
         },
         "glazecode.agent.autoPreview": {
           "type": "boolean",

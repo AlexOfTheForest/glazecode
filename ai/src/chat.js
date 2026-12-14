@@ -10,6 +10,7 @@ const files = require('./files');
 const preview = require('./preview');
 const agent = require('./agent');
 const connections = require('./connections');
+const updater = require('./updater');
 const welcome = require('./welcome');
 const extapi = require('./extapi');
 const devserver = require('./devserver');
@@ -88,6 +89,7 @@ class ChatViewProvider {
     let timer;
     const refresh = () => { clearTimeout(timer); timer = setTimeout(() => this.pushContext(), 150); };
     context.subscriptions.push(
+      updater.onDidChange(() => this.pushUpdate()),
       extapi.onDidChange(() => this.pushModes()),
       vscode.window.onDidChangeActiveTextEditor(refresh),
       vscode.window.onDidChangeTextEditorSelection(refresh),
@@ -95,6 +97,7 @@ class ChatViewProvider {
         if (!e.affectsConfiguration('glazecode')) return;
         this.pushModel();
         if (e.affectsConfiguration('glazecode.agents')) this.pushModes();
+        if (e.affectsConfiguration('glazecode.update')) this.pushUpdate();
         clearTimeout(this.rememberTimer);
         this.rememberTimer = setTimeout(() => connections.rememberCurrent(context.globalState), 400);
       }),
@@ -107,6 +110,7 @@ class ChatViewProvider {
 
   resolveWebviewView(view) {
     this.view = view;
+    this.pushUpdate();
     const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     view.webview.html = this.html(view.webview, media);
@@ -114,6 +118,14 @@ class ChatViewProvider {
   }
 
   post(msg) { if (this.view) this.view.webview.postMessage(msg); }
+
+  /** A new Glazecode release: a banner at the top of the chat and a badge on the chat icon. */
+  pushUpdate() {
+    const up = updater.available();
+    const show = up && up.version !== this.updateLater;
+    if (this.view) this.view.badge = up ? { value: 1, tooltip: `Glazecode ${up.version} is available` } : undefined;
+    this.post({ type: 'update', version: show ? up.version : null, current: updater.currentVersion(), busy: updater.busy() });
+  }
 
   async reveal() {
     await vscode.commands.executeCommand('glazecode.chat.focus');
@@ -391,7 +403,11 @@ class ChatViewProvider {
         this.pushContext();
         this.pushHistory();
         this.pushRecent();
+        this.pushUpdate();
         break;
+      case 'update': return vscode.commands.executeCommand('glazecode.installUpdate');
+      case 'updateNotes': return vscode.commands.executeCommand('glazecode.openReleaseNotes');
+      case 'updateLater': this.updateLater = m.version; return this.pushUpdate();
       case 'chats': return this.showChats();
       case 'openChat': return this.openChat(m.id);
       case 'send': return this.send(m.text);

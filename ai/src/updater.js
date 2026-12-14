@@ -103,7 +103,7 @@ async function offer() {
 function render() {
   if (!item) return;
   if (available) {
-    item.text = `$(arrow-circle-up) Update to ${available.version}`;
+    item.text = busy ? `$(sync~spin) Updating to ${available.version}…` : `$(arrow-circle-up) Update to ${available.version}`;
     item.tooltip = `Glazecode ${available.version} is available. Click to download, verify and install it.`;
     item.show();
   } else {
@@ -174,6 +174,7 @@ async function install() {
     return;
   }
   busy = true;
+  render(); changed.fire();
   const dir = path.join(os.tmpdir(), 'glazecode-update');
   fs.mkdirSync(dir, { recursive: true });
   const setupPath = path.join(dir, available.setup.name);
@@ -217,12 +218,14 @@ async function install() {
     if (e.name !== 'AbortError') vscode.window.showErrorMessage(`Update failed: ${e.message}`);
   } finally {
     busy = false;
+    render(); changed.fire();
   }
 }
 
 function init(context) {
   info = readAppInfo();
-  item = vscode.window.createStatusBarItem('glazecode.update', vscode.StatusBarAlignment.Right, 1001);
+  // far left of the status bar, so it's the first thing there and not lost among the right-hand items
+  item = vscode.window.createStatusBarItem('glazecode.update', vscode.StatusBarAlignment.Left, 100000);
   item.name = 'Glazecode Update';
   item.command = 'glazecode.installUpdate';
   item.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
@@ -231,15 +234,23 @@ function init(context) {
 
   const auto = () => vscode.workspace.getConfiguration('glazecode').get('update.checkAutomatically', true);
   if (info) {
-    const first = setTimeout(() => auto() && check(false), 20000);
+    // a few seconds after every launch: late enough not to slow the start, early enough to be seen
+    const first = setTimeout(() => auto() && check(false), 4000);
     const every = setInterval(() => auto() && check(false), CHECK_EVERY_MS);
     context.subscriptions.push({ dispose: () => { clearTimeout(first); clearInterval(every); } });
+    // switched off: hide any update already found (banner, badge, status bar); switched on: look right away
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration('glazecode.update.checkAutomatically')) return;
+      if (auto()) check(false);
+      else if (available && !busy) { available = null; render(); changed.fire(); }
+    }));
   }
 }
 
 module.exports = {
   init, check, install, openReleaseNotes, newer,
   available: () => available,
+  busy: () => busy,
   currentVersion: () => info && info.version,
   onDidChange: changed.event,
 };

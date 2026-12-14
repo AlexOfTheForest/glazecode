@@ -18,7 +18,7 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | You pick GitHub Models as your AI | `models.github.ai` | The same as a chat | Pick another provider |
 | The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
 | You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
-| At startup and every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
+| A few seconds after every start, then every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
 | You click **Update and restart** | `github.com` release assets of this repo | Downloads the installer + `SHA256SUMS.txt` | Don't click it |
 
 **Requests made by the editor core (VSCodium), the same as in VSCodium:**
