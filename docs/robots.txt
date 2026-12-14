@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://alexoftheforest.github.io/glazecode/sitemap.xml

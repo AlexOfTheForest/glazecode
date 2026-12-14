@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glazecode: the free AI code editor</title>
-<meta name="description" content="A free, open-source AI code editor for Windows. Bring your own model: run one on your PC with Ollama, or use your own API key. Agent mode, live preview and GitHub built in. No account, no subscription.">
+<title>Glazecode: free, open-source AI code editor for local models</title>
+<meta name="description" content="A free, open-source AI code editor for Windows, macOS and Linux. Bring your own model: run one on your PC with Ollama, or use your own API key. Agent mode, live preview and GitHub built in. No account, no subscription.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Glazecode: the free AI code editor">
 <meta property="og:description" content="Describe it, and the Agent builds it on a model you choose. Free, open source, no account.">
@@ -15,6 +15,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://alexoftheforest.github.io/glazecode/social.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://alexoftheforest.github.io/glazecode/">
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Glazecode","applicationCategory":"DeveloperApplication","operatingSystem":"Windows 10, Windows 11, macOS, Linux","description":"A free, open-source AI code editor. Bring your own model: run one on your computer with Ollama, or use your own API key.","url":"https://alexoftheforest.github.io/glazecode/","downloadUrl":"https://github.com/AlexOfTheForest/glazecode/releases/latest","license":"https://opensource.org/licenses/MIT","image":"https://alexoftheforest.github.io/glazecode/social.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is Glazecode really free?","acceptedAnswer":{"@type":"Answer","text":"Yes. There is no account and no subscription, and it is open source under the MIT license. You only pay something if you choose a paid AI provider and use your own key with it."}},{"@type":"Question","name":"Is it an alternative to Cursor?","acceptedAnswer":{"@type":"Answer","text":"Glazecode is an AI code editor built on VSCodium, the way Cursor is built on VS Code: a chat, an Agent that writes files into your project, a live preview and autocomplete. The difference is that it works with a model you choose, including one that runs entirely on your own computer."}},{"@type":"Question","name":"Which AI models does it work with?","acceptedAnswer":{"@type":"Answer","text":"Models on your own computer through Ollama, LM Studio or llama.cpp, any OpenAI-compatible server, or a key for OpenRouter, Anthropic, OpenAI, Gemini, Groq and others. Check my PC tells you which local model your computer can run well. Small 7B models are good for single pages and quick fixes; for bigger projects, use a 14B model or larger, or a cloud model."}},{"@type":"Question","name":"Does my code leave my computer?","acceptedAnswer":{"@type":"Answer","text":"Your code and prompts go only to the model you connect. With a model on your own computer, they stay there. Glazecode has no account and no telemetry; the anonymous counts for \"Help improve Glazecode\" are only sent if you say yes."}},{"@type":"Question","name":"Which systems does it run on?","acceptedAnswer":{"@type":"Answer","text":"Windows 10 and 11 (64-bit), macOS on Apple Silicon and Intel, and 64-bit Linux, as a .deb for Ubuntu, Debian and Mint or a .tar.gz for other distributions."}},{"@type":"Question","name":"Why does my Mac ask before opening it?","acceptedAnswer":{"@type":"Answer","text":"Glazecode is not signed with a paid Apple developer account yet. Open it once from System Settings → Privacy & Security → Open Anyway, and after that it opens normally."}}]}]</script>
 <style>
   :root { --bg: #000; --fg: #f5f5f7; --dim: #86868b; --line: #26241f; --card: #0f0e0d; --vio: #a585f2; }
   * { box-sizing: border-box; }
@@ -75,6 +77,13 @@
   .step p { margin: 0; color: var(--dim); font-size: 17px; }
 
   .final { text-align: center; padding: 140px 0 120px; }
+  .faq { max-width: 760px; margin: 56px auto 0; }
+  .faq details { border-bottom: 1px solid var(--line); padding: 20px 4px; }
+  .faq summary { cursor: pointer; font-weight: 600; font-size: 20px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; color: var(--vio); font-weight: 400; }
+  .faq details[open] summary::after { content: "−"; }
+  .faq p { margin: 12px 0 0; color: var(--dim); font-size: 17px; }
   footer { border-top: 1px solid #1a1917; padding: 34px 0 50px; color: var(--dim); font-size: 14px; }
   footer .wrap { display: flex; gap: 22px; flex-wrap: wrap; }
   footer a { color: #c9c6c0; text-decoration: none; }
@@ -110,10 +119,10 @@
     <h1>The AI code editor.<br><span class="acc">Free.</span></h1>
     <p class="lead">Describe what you want and the Agent builds it, on <b>a model you choose</b>: one that runs on your own PC, or any provider with your own key. No account. No subscription. Nothing hidden.</p>
     <div class="cta">
-      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Windows</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg><span data-dl>Download for Windows</span></a>
       <a class="btn sec" href="https://github.com/AlexOfTheForest/glazecode">View the code</a>
     </div>
-    <p class="fine">Windows 10 and 11, 64-bit · Open source, MIT</p>
+    <p class="fine">Windows 10 and 11 · macOS (Apple Silicon and Intel) · Linux · Open source, MIT</p>
     <div class="film rise">
       <video controls playsinline preload="none" poster="showcase-poster.jpg">
         <source src="glazecode-showcase.mp4" type="video/mp4">
@@ -163,11 +172,25 @@
   </div>
 </section>
 
+<section id="faq">
+  <div class="wrap">
+    <h2 class="rise">Questions.</h2>
+    <div class="faq">
+      <details><summary>Is Glazecode really free?</summary><p>Yes. There is no account and no subscription, and it is open source under the MIT license. You only pay something if you choose a paid AI provider and use your own key with it.</p></details>
+      <details><summary>Is it an alternative to Cursor?</summary><p>Glazecode is an AI code editor built on VSCodium, the way Cursor is built on VS Code: a chat, an Agent that writes files into your project, a live preview and autocomplete. The difference is that it works with a model you choose, including one that runs entirely on your own computer.</p></details>
+      <details><summary>Which AI models does it work with?</summary><p>Models on your own computer through Ollama, LM Studio or llama.cpp, any OpenAI-compatible server, or a key for OpenRouter, Anthropic, OpenAI, Gemini, Groq and others. Check my PC tells you which local model your computer can run well. Small 7B models are good for single pages and quick fixes; for bigger projects, use a 14B model or larger, or a cloud model.</p></details>
+      <details><summary>Does my code leave my computer?</summary><p>Your code and prompts go only to the model you connect. With a model on your own computer, they stay there. Glazecode has no account and no telemetry; the anonymous counts for &quot;Help improve Glazecode&quot; are only sent if you say yes.</p></details>
+      <details><summary>Which systems does it run on?</summary><p>Windows 10 and 11 (64-bit), macOS on Apple Silicon and Intel, and 64-bit Linux, as a .deb for Ubuntu, Debian and Mint or a .tar.gz for other distributions.</p></details>
+      <details><summary>Why does my Mac ask before opening it?</summary><p>Glazecode is not signed with a paid Apple developer account yet. Open it once from System Settings → Privacy &amp; Security → Open Anyway, and after that it opens normally.</p></details>
+    </div>
+  </div>
+</section>
+
 <div class="final">
   <div class="wrap">
     <h2 class="rise">Build something.<br><span class="acc">It's free.</span></h2>
     <div class="cta rise">
-      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download for Windows</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest"><span data-dl>Download for Windows</span></a>
       <a class="btn sec" href="https://github.com/AlexOfTheForest/glazecode">Star on GitHub</a>
     </div>
   </div>
@@ -185,6 +208,10 @@
 <script>
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
   document.querySelectorAll('.rise').forEach((el) => io.observe(el));
+  // name the visitor's system on the download buttons; every system's files are on the release page
+  const os = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') + ' ' + navigator.userAgent;
+  const name = /Mac|iPhone|iPad/i.test(os) ? 'Mac' : /Linux/i.test(os) && !/Android/i.test(os) ? 'Linux' : 'Windows';
+  document.querySelectorAll('[data-dl]').forEach((el) => { el.textContent = 'Download for ' + name; });
 </script>
 </body>
 </html>

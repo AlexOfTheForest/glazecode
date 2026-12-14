@@ -5,7 +5,7 @@
 <h1 align="center">Glazecode</h1>
 <p align="center"><b>Your editor. Your models. Nothing hidden.</b></p>
 <p align="center">
-  A free, open-source AI code editor for Windows that runs on <i>your own</i> models:<br>
+  A free, open-source AI code editor for Windows, macOS and Linux that runs on <i>your own</i> models:<br>
   Ollama, LM Studio, llama.cpp, vLLM, a server in your closet, or any compatible API.
 </p>
 <p align="center">
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>Download for Windows</b></a> &nbsp;·&nbsp;
+  <a href="../../releases/latest"><b>Download</b></a> (Windows, macOS, Linux) &nbsp;·&nbsp;
   <a href="https://alexoftheforest.github.io/glazecode/">Website</a> &nbsp;·&nbsp;
   <a href="#connect-your-model-2-minutes">Connect a model</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contribute</a>
