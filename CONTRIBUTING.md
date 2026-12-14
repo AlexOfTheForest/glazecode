@@ -2,6 +2,9 @@
 
 Thanks for wanting to help. Glazecode is small on purpose, so it's easy to find your way around.
 
+It's made by one person, a student with a job, so there's no big team reviewing things. Small, clear pull requests and
+bug reports with steps to reproduce get handled fastest. If a PR waits a few days, it hasn't been forgotten.
+
 ## Quick start
 
 You need Windows and [Node.js 20+](https://nodejs.org). There are no npm dependencies, so there's nothing to install.

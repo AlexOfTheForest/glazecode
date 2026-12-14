@@ -36,6 +36,10 @@
 I loved what AI code editors could do. Then, bit by bit, corporate greed took it away: the good parts moved
 behind subscriptions, "Pro" tiers and usage limits. So I built the editor I wanted, and I made it free.
 
+I'm a student, and I build Glazecode on my own, next to my studies and a job. There's no company and no team behind it.
+That keeps it honest and quick: small fixes ship fast, bigger features take longer. If something breaks,
+[open an issue](../../issues/new/choose). I read every one.
+
 Other AI editors let you use your own model only on a paid plan, route your code through
 their servers, or don't show you what they send. Glazecode makes three promises:
 
@@ -168,6 +172,8 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 ## Roadmap
 
+Each of these has an [open issue](../../issues). Comment on one if you'd like to pick it up.
+
 - [ ] Codebase indexing with a local embedding model
 - [ ] Glazecode Light theme
 - [ ] macOS and Linux builds
@@ -177,6 +183,7 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 ## Support Glazecode
 
 Glazecode is free: no paywall, no ads, no account, and no paid referrals, so no provider pays to be suggested.
+It's made by one student in their spare time, so support goes straight into more hours on it.
 If it helps you, you can support it on [Ko-fi](https://ko-fi.com/AlexOfTheForest)
 (also the **Sponsor** button at the top of this repo, which goes to Ko-fi, or Settings → App → Support Glazecode in the app).
 A star on this repo helps too: it's how other people find it.
