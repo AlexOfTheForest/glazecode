@@ -1,0 +1,70 @@
+// What an error usually means, in words a small model can act on, and the lines it points at.
+// The raw messages ("Unexpected token '<'") rarely say what to change, so a small model guesses
+// and often edits the wrong file.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ICONS = /^[A-Z][a-zA-Z0-9]+$/;
+
+/** One sentence that says how to fix an error, or '' when there is nothing better to say. */
+function hint(err) {
+  const e = String(err || '');
+  let m;
+  if ((m = e.match(/Failed to resolve import ["']([^"']+)["'] from ["']([^"']+)["']/))) {
+    return m[1].startsWith('.')
+      ? `${m[2]} imports ${m[1]}, but that file does not exist. Write the file, or remove the import and where it is used.`
+      : `${m[2]} imports the package "${m[1]}", which is not installed. Use only packages listed in package.json, or add it there.`;
+  }
+  if ((m = e.match(/does not provide an export named ['"]?(\w+)['"]?/))) {
+    return m[1] === 'default'
+      ? 'A file is imported as a default import (import X from), but it has no "export default". Add export default to that component, or import it with braces.'
+      : `"${m[1]}" is imported with braces, but the file does not export it by that name. Match the import to the export (export default needs an import without braces).`;
+  }
+  if (/Element type is invalid/.test(e)) return 'A component is imported the wrong way: a default export imported with braces, or the other way round. Check every import line against the export of that file.';
+  if ((m = e.match(/\b(\w+) is not defined\b/))) {
+    const name = m[1];
+    if (/^use[A-Z]/.test(name)) return `${name} is used but not imported. Add it to the import from 'react', for example: import { ${name} } from 'react'.`;
+    if (name === 'React') return "React is used but not imported. Add: import React from 'react'.";
+    if (ICONS.test(name)) return `<${name}> is used but never imported or defined. If it is an icon, import it from 'lucide-react'; if it is a component, import it from its file or write it.`;
+    return `${name} is used but never defined. Define it, or import it from where it lives.`;
+  }
+  if (/Adjacent JSX elements must be wrapped/.test(e)) return 'A component returns two elements side by side. Wrap them in one parent: <>…</>.';
+  if (/Objects are not valid as a React child/.test(e)) return 'An object is put straight into the page. Show one of its fields (for example {item.name}), not the whole object.';
+  if ((m = e.match(/Cannot read propert(?:y|ies) of (undefined|null) \(reading ['"](\w+)['"]\)/))) return `Something is ${m[1]} when its .${m[2]} is read. Make sure the value exists first (a default value, or ?.).`;
+  if (/is not a function/.test(e)) return 'Something is called like a function but is not one. Check the name and what that import or prop really is.';
+  if (/Unexpected token '?<'?/.test(e) && /\.js\b/.test(e) && !/\.jsx\b/.test(e)) return 'A .js file contains JSX. Rename it to .jsx and change the imports that point to it.';
+  if (/Unexpected token '?<'?/.test(e)) return 'The browser got JSX it cannot read: the page was not served by Vite. This is not fixed by editing the code; leave the files as they are.';
+  if (/Unterminated JSX contents|Expected corresponding JSX closing tag|JSX element .* has no corresponding closing tag/i.test(e)) return 'A tag is opened but not closed (or closed with the wrong name). Check the tags around that line.';
+  if (/Unexpected token|Unexpected end of (input|file)|Expected ["'`]|Missing semicolon|Unterminated string/i.test(e)) return 'A syntax mistake near that line: a missing or extra bracket, quote, comma or tag. Fix that spot only.';
+  if (/npm install failed/.test(e)) return 'A package in package.json does not exist or has a wrong version. Keep only real packages with normal versions (for example "^18.3.1").';
+  return '';
+}
+
+/** "src/App.jsx:12:5 …" → the lines around line 12 of that file, numbered. */
+function snippet(err, root, around = 3) {
+  const m = String(err || '').match(/((?:[\w.@-]+\/)*[\w.@-]+\.(?:jsx?|tsx?|mjs|css|html?|json)):(\d+)(?::\d+)?/);
+  if (!m || !root) return '';
+  const full = path.resolve(root, m[1]);
+  if (!full.startsWith(path.resolve(root))) return '';
+  let lines;
+  try { lines = fs.readFileSync(full, 'utf8').split(/\r?\n/); } catch { return ''; }
+  const at = Number(m[2]);
+  if (!at || at > lines.length) return '';
+  const from = Math.max(1, at - around);
+  const to = Math.min(lines.length, at + around);
+  const out = [];
+  for (let i = from; i <= to; i++) out.push(`${i === at ? '>' : ' '} ${String(i).padStart(3)} | ${lines[i - 1]}`);
+  return `${m[1]}, around line ${at}:\n${out.join('\n')}`;
+}
+
+/** The errors as the repair message lists them: each with its hint and the code it points at. */
+function explain(errs, root) {
+  return errs.map((e) => {
+    const h = hint(e);
+    const s = snippet(e, root);
+    return `- ${e}${h ? `\n  How to fix: ${h}` : ''}${s ? `\n\`\`\`\n${s}\n\`\`\`` : ''}`;
+  }).join('\n');
+}
+
+module.exports = { hint, snippet, explain };

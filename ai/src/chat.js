@@ -18,6 +18,8 @@ const project = require('./project');
 const chats = require('./chats');
 const planner = require('./plan');
 const website = require('./website');
+const hints = require('./hints');
+const autofix = require('./autofix');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
@@ -503,6 +505,13 @@ class ChatViewProvider {
 
   async autoPreview(run, rel, opts = {}) {
     if (!run.root || !vscode.workspace.getConfiguration('glazecode').get('agent.autoPreview', true)) return;
+    if (opts.final && this.canRun()) {
+      const add = devserver.missingReactFiles(run.root);
+      if (add) {
+        for (const [rel, content] of Object.entries(add)) fsp.writeFileSync(path.join(run.root, rel), content);
+        this.post({ type: 'notice', text: `Added ${Object.keys(add).join(' and ')} so this React app can run (the AI left ${Object.keys(add).length === 1 ? 'it' : 'them'} out).` });
+      }
+    }
     const npmProject = devserver.hasDevScript(run.root) || /```\w*[ \t:]+package\.json/.test(run.text);
     if (npmProject) {
       if (!opts.final || !devserver.hasDevScript(run.root) || !this.canRun()) return;
@@ -1020,15 +1029,31 @@ class ChatViewProvider {
       this.repairAttempt = 0;
       return;
     }
+    // mistakes with only one right fix: fixed here, then checked again, before the model is asked
+    const fixedHere = autofix.fixProject(run.root);
+    if (fixedHere.length) {
+      this.post({ type: 'notice', text: `Fixed without the AI: ${fixedHere.map((x) => `${x.rel} ${x.what}`).join('; ')}.` });
+      return this.verify(run);
+    }
+    if (!run.selfFixed && this.canRun() && devserver.missingReactFiles(run.root)) {
+      run.selfFixed = true;
+      status('this React app has no package.json, adding one…', { error: true });
+      await this.autoPreview(run, null, { final: true });
+      return this.verify(run);
+    }
+    // the same errors as before the last repair: the model changed the wrong thing
+    const sig = errs.join('\n');
+    const same = this.repairAttempt > 0 && sig === this.lastRepairSig;
+    this.lastRepairSig = sig;
     this.repairAttempt++;
     status(`found ${errs.length} error${errs.length === 1 ? '' : 's'}, repairing…`, { error: true });
-    await this.repairWith(run.root, errs);
+    await this.repairWith(run.root, errs, { same });
   }
 
-  async repairWith(root, errs) {
+  async repairWith(root, errs, { same = false } = {}) {
     const n = this.repairAttempt;
     const display = `auto-repair ${n}/${MAX_REPAIRS} · ${errs.length} error${errs.length === 1 ? '' : 's'}`;
-    const content = `Glazecode ran the project and found these errors:\n\n${errs.map((e) => `- ${e}`).join('\n')}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to package.json.`;
+    const content = `${same ? 'Your last change did not fix it: exactly the same errors came back, so the cause is somewhere else. Do not write the same file again; look at the file and line each error names.\n\n' : ''}Glazecode ran the project and found these errors:\n\n${hints.explain(errs, root)}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to package.json.`;
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
     this.messages.push({ role: 'user', content, display, kind: 'repair', errors: errs });
     this.post({ type: 'user', text: display, kind: 'repair', errors: errs });

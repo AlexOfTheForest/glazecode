@@ -561,6 +561,58 @@ const server = http.createServer((req, res) => {
     vscodeStub.window.createTerminal = (o) => { o.pty.open(); return { show() {}, dispose() {} }; };
     vscodeStub.ThemeIcon = class {};
     const D = require(path.join(ai, 'src', 'devserver.js'));
+    {
+      const app = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-react-'));
+      fs.mkdirSync(path.join(app, 'src'));
+      fs.writeFileSync(path.join(app, 'index.html'), '<div id="root"></div><script type="module" src="/src/main.jsx"></script>');
+      fs.writeFileSync(path.join(app, 'src', 'main.jsx'), "import App from './App';");
+      fs.writeFileSync(path.join(app, 'src', 'App.jsx'), "import { Dog } from 'lucide-react';\nexport default function App() { return <Dog />; }");
+      const add = D.missingReactFiles(app);
+      const pkg = add && JSON.parse(add['package.json']);
+      pkg && pkg.scripts.dev === 'vite' && pkg.dependencies['lucide-react'] && pkg.devDependencies['@vitejs/plugin-react'] && /react\(\)/.test(add['vite.config.js'])
+        ? ok('devserver: a React app the AI wrote without package.json gets one (and a vite config)') : bad('devserver: missing React files');
+      fs.writeFileSync(path.join(app, 'package.json'), add['package.json']);
+      D.missingReactFiles(app) === null ? ok('devserver: a project with package.json is left alone') : bad('devserver: package.json overwritten');
+      const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-plain-'));
+      fs.writeFileSync(path.join(plain, 'index.html'), '<script src="script.js"></script>');
+      D.missingReactFiles(plain) === null ? ok('devserver: a plain HTML site gets no package.json') : bad('devserver: plain site');
+    }
+    {
+      {
+        const A = require(path.join(ai, 'src', 'autofix.js'));
+        const p = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-fix-'));
+        fs.mkdirSync(path.join(p, 'src', 'components'), { recursive: true });
+        fs.writeFileSync(path.join(p, 'src', 'App.jsx'), "import Hero from './components/Hero';\nimport { Header } from './components/Header';\nexport default function App() { const [a] = useState(0); return <><Header /><Hero /></>; }\n");
+        fs.writeFileSync(path.join(p, 'src', 'components', 'Hero.jsx'), "import { Dog } from 'lucide-react';\nexport function Hero() { return <p><Phone size={20} /><Dog /></p>; }\n");
+        fs.writeFileSync(path.join(p, 'src', 'components', 'Header.jsx'), 'export default function Header() { return <header />; }\n');
+        const ch1 = A.fixProject(p);
+        const app = fs.readFileSync(path.join(p, 'src', 'App.jsx'), 'utf8');
+        const hero = fs.readFileSync(path.join(p, 'src', 'components', 'Hero.jsx'), 'utf8');
+        const header = fs.readFileSync(path.join(p, 'src', 'components', 'Header.jsx'), 'utf8');
+        /import \{ useState \} from 'react'/.test(app) && /import \{ Dog, Phone \} from 'lucide-react'/.test(hero) && /export default Hero;/.test(hero) && /export \{ Header \};/.test(header) && A.fixProject(p).length === 0 && ch1.length === 4
+          ? ok('autofix: hooks, icons and default/named export mismatches are fixed without the AI, once') : bad(`autofix: ${JSON.stringify(ch1)}`);
+      }
+      const H = require(path.join(ai, 'src', 'hints.js'));
+      /does not exist/.test(H.hint('Failed to resolve import "./components/Menu" from "src/App.jsx"'))
+        && /not installed/.test(H.hint('Failed to resolve import "axios" from "src/App.jsx"'))
+        && /lucide-react/.test(H.hint('Browser console: Uncaught ReferenceError: Phone is not defined'))
+        && /from 'react'/.test(H.hint('useState is not defined'))
+        && /not served by Vite/.test(H.hint("Browser console: Uncaught SyntaxError: Unexpected token '<'"))
+        && /Rename it to \.jsx/.test(H.hint("src/App.js:5:10 Unexpected token '<'"))
+        && H.hint('something odd happened') === ''
+        ? ok('repair: errors come with a plain hint on how to fix them') : bad('repair hints');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-hint-'));
+      fs.mkdirSync(path.join(dir, 'src'));
+      fs.writeFileSync(path.join(dir, 'src', 'App.jsx'), 'a\nb\nc\nd\ne\nf\ng\nh');
+      const sn = H.snippet('src/App.jsx:5:2 Unexpected token', dir);
+      /> +5 \| e/.test(sn) && /  +2 \| b/.test(sn) && /  +8 \| h/.test(sn) && H.snippet('../../etc/passwd:1:1 x', dir) === '' ? ok('repair: errors show the lines they point at (only inside the project)') : bad(`repair snippet: ${sn}`);
+      const chatSrc = fs.readFileSync(path.join(ai, 'src', 'chat.js'), 'utf8');
+      /hints\.explain\(errs, root\)/.test(chatSrc) && /exactly the same errors came back/.test(chatSrc) && /missingReactFiles\(run\.root\)/.test(chatSrc)
+        ? ok('repair: uses the hints, notices a fix that changed nothing, adds a missing package.json itself') : bad('repair wiring');
+      const P = require(path.join(ai, 'src', 'plan.js'));
+      P.needsPlan('i want dog shop') && P.needsPlan('chcem web pre psí obchod') && !P.needsPlan('fix the header on the page', { projectFiles: 12 }) && !P.needsPlan('what is a website?')
+        ? ok('plan: a website request starts the website builder however it is phrased') : bad('plan: website start');
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-dev-'));
     fs.mkdirSync(path.join(dir, 'node_modules'));
     fs.writeFileSync(path.join(dir, 'fake-vite.js'), "console.log('\\x1b[32m  VITE v5.4.0  ready\\x1b[0m\\n  ➜  Local:   \\x1b[36mhttp://localhost:5199/\\x1b[0m'); setInterval(() => {}, 1000);");

@@ -2,7 +2,7 @@
 // Small steps keep every reply short, which matters for slow self-hosted models and dropped connections.
 'use strict';
 
-const BUILD = /\b(make|build|create|generate|code|write|develop|design|set ?up|erstell\w*|mach\w*|bau\w*|programmier\w*|entwickl\w*)\b/i;
+const BUILD = /\b(make|build|create|generate|code|write|develop|design|set ?up|want|need|would like|erstell\w*|mach\w*|bau\w*|programmier\w*|entwickl\w*|möchte|brauche|will|sprav\w*|urob\w*|vytvor\w*|naprogramuj\w*|chcem|chcel\w*|potrebujem|chci|potřebuj\w*|vytvoř\w*|zrób|zrob\w*|stwórz|chcę|potrzebuj\w*)(?=\s|$|[,.!])/i;
 const THING = /\b(web ?site|site|web ?app|app|application|page|landing|portfolio|shop|store|game|dashboard|blog|project|tool|clone|webseite|seite|spiel|anwendung|projekt)\b/i;
 const QUESTION = /^\s*(what|why|how|when|where|who|which|is|are|can|could|does|do|explain|was|warum|wie|wann|wo|wer|welche|erkl\w*)\b[^]*\?\s*$/i;
 
@@ -15,6 +15,8 @@ function needsPlan(text, { mode = 'auto', projectFiles = 0 } = {}) {
   if (mode === 'off' || t.split(/\s+/).length < 4 || QUESTION.test(t)) return false;
   if (mode === 'always') return true;
   if (t.length > 400) return true; // a long, detailed request
+  // a website in a new project, however it is asked for ("i want a dog shop", "web pre pekáreň")
+  if (isWebsite(t) && projectFiles < 3) return true;
   return BUILD.test(t) && THING.test(t) && projectFiles < 3; // "make a website about dogs" in a new project
 }
 
