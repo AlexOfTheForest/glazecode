@@ -19,8 +19,16 @@
   box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5) !important;
 }
 .monaco-workbench .monaco-menu .monaco-action-bar.vertical .action-menu-item { border-radius: 4px; margin: 0 4px; }
-/* the ☰ menu always opens on the left, so its sub-menus open to the right: keep a small gap instead of overlapping */
-.monaco-workbench .menubar-menu-items-holder .monaco-submenu { margin-left: 9px; }
+/* The ☰ menu always opens on the left, so its sub-menus open to the right. Keep a small gap instead of the
+   stock overlap. The editor re-measures the outer box and moves it back, so the inner box is moved instead. */
+.monaco-workbench .monaco-submenu.menubar-menu-items-holder {
+  overflow: visible !important; box-shadow: none !important; background: transparent !important; border-color: transparent !important;
+}
+.monaco-workbench .monaco-submenu.menubar-menu-items-holder > .monaco-scrollable-element {
+  transform: translateX(9px); border-radius: 6px; overflow: hidden;
+  border: 1px solid var(--vscode-menu-border, #2a2724); background: var(--vscode-menu-background);
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5);
+}
 
 .monaco-editor .suggest-widget,
 .monaco-editor .suggest-details,
