@@ -11,13 +11,22 @@
 <p align="center">
   <a href="../../actions/workflows/release.yml"><img alt="Build" src="../../actions/workflows/release.yml/badge.svg"></a>
   <a href="../../actions/workflows/codeql.yml"><img alt="CodeQL" src="../../actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="../../releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/AlexOfTheForest/glazecode?color=a585f2"></a>
+  <a href="../../releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/AlexOfTheForest/glazecode/total?color=a585f2"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-informational"></a>
   <a href="https://ko-fi.com/AlexOfTheForest"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="docs/glazecode-showcase.mp4"><img src="docs/showcase-poster.jpg" width="760" alt="Glazecode tour: first start, the Agent building a page on a local model, settings, GitHub"></a><br>
-  <sub>1:10 with music, recorded in the app. The AI here is llama3.1:8b running on the same PC; the wait is sped up. The music is made for this video.</sub>
+  <a href="https://alexoftheforest.github.io/glazecode/"><img src="docs/preview.gif" width="760" alt="Glazecode: describe a page, the Agent writes it on a local model, and a live preview opens"></a><br>
+  <sub>Recorded in the app on llama3.1:8b, running on the same PC. <a href="https://alexoftheforest.github.io/glazecode/">Watch the full film (1:10, with music)</a></sub>
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>Download for Windows</b></a> &nbsp;·&nbsp;
+  <a href="https://alexoftheforest.github.io/glazecode/">Website</a> &nbsp;·&nbsp;
+  <a href="#connect-your-model-2-minutes">Connect a model</a> &nbsp;·&nbsp;
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 ---
@@ -110,7 +119,7 @@ VSCodium release (MIT, telemetry-free build of Code - OSS)
   = dist/Glazecode-Setup-x64-<ver>.exe  and  …-portable.zip
 ```
 
-The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 1,400 lines. You can read all of it in an afternoon:
+The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 5,000 lines. You can read all of it in a weekend:
 
 | File | What it does |
 |---|---|
@@ -168,8 +177,9 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 ## Support Glazecode
 
 Glazecode is free: no paywall, no ads, no account, and no paid referrals, so no provider pays to be suggested.
-If it helps you, you can support it on [Ko-fi](https://ko-fi.com/AlexOfTheForest) or [GitHub Sponsors](https://github.com/sponsors/AlexOfTheForest)
+If it helps you, you can support it on [Ko-fi](https://ko-fi.com/AlexOfTheForest)
 (also the **Sponsor** button at the top of this repo, or Settings → App → Support Glazecode in the app).
+A star on this repo helps too: it's how other people find it.
 
 ## License
 

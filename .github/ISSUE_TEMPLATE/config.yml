@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and help
+    url: https://github.com/AlexOfTheForest/glazecode/discussions
+    about: Setup questions, model advice and show-and-tell go here.
+  - name: Security problem
+    url: https://github.com/AlexOfTheForest/glazecode/security/advisories/new
+    about: Please report security issues privately.

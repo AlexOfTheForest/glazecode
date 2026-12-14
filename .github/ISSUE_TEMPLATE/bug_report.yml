@@ -1,0 +1,33 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and server
+      placeholder: e.g. qwen2.5-coder:7b on Ollama, or Claude through OpenRouter
+  - type: input
+    id: version
+    attributes:
+      label: Glazecode version
+      description: Shown in Settings → App.
+      placeholder: "0.1.0"
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 23H2
+  - type: textarea
+    id: log
+    attributes:
+      label: Anything from the traffic log?
+      description: The eye icon in the status bar shows every request. Keys are already hidden, but check before pasting.
+      render: text
