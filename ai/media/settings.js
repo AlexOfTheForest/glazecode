@@ -344,7 +344,7 @@
     const { hw, plan, ollama, current } = d;
     const rec = plan.models.find((m) => m.recommended);
     if (!chosen || !plan.models.some((m) => m.id === chosen && usable(m))) chosen = rec ? rec.id : null;
-    const gpuText = hw.gpu ? `${hw.gpu.name} · ${fmtGB(hw.gpu.vram)}` : (hw.gpus[0] ? hw.gpus[0].name : 'none found');
+    const gpuText = hw.gpu ? (hw.gpu.shared ? `${hw.gpu.name} · up to ${fmtGB(hw.gpu.vram)} of the shared memory` : `${hw.gpu.name} · ${fmtGB(hw.gpu.vram)}`) : (hw.gpus[0] ? hw.gpus[0].name : 'none found');
     const chips = [
       ['Memory', fmtGB(hw.ram), hw.ram >= 16 ? 'good' : hw.ram >= 8 ? 'warn' : 'no'],
       ['Processor', `${hw.cores} threads`, hw.cores >= 8 ? 'good' : 'warn', hw.cpu],

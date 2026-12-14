@@ -895,6 +895,12 @@ const server = http.createServer((req, res) => {
       expect(weak.verdict === 'weak' && weak.recommended === null && weak.models.every((m) => m.rating === 'toobig'), 'rating: a 4 GB PC is told the truth, no local model');
       const full = L.recommend(hw(32, 16, 24, 6));
       expect(full.models.find((m) => m.id === 'qwen2.5-coder:7b').rating === 'nodisk' && full.recommended === 'qwen2.5-coder:3b', 'rating: models that do not fit on the disk are not offered');
+      // Apple Silicon: the graphics use part of the shared memory, and a model never sits half in it
+      const mac = (ram) => L.recommend({ ram, cores: 10, gpu: { name: 'Apple M2 graphics', vram: L.appleGpuMemory(ram), shared: true }, disk: 200 });
+      const picks = [8, 16, 24, 32, 48].map((r) => mac(r).recommended);
+      expect(picks.join() === 'qwen2.5-coder:3b,qwen2.5-coder:7b,qwen2.5-coder:14b,qwen2.5-coder:14b,qwen2.5-coder:32b' && mac(16).verdict === 'strong',
+        `rating: Apple Silicon Macs get 3B at 8 GB, 7B at 16, 14B at 24 and 32, 32B at 48 (got ${picks.join()})`);
+      expect(mac(16).models.find((m) => m.id === 'qwen2.5-coder:14b').rating === 'toobig', 'rating: on a 16 GB Mac, 14B is too big rather than "partly on the graphics card"');
       const st = await L.status();
       expect(st.running && st.version === '0.13.0' && st.models[0].id === 'qwen2.5-coder:1.5b', 'ollama: status reads version and downloaded models');
       const seen = [];

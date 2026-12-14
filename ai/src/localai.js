@@ -72,8 +72,22 @@ Get-ChildItem $k | ForEach-Object { $p = Get-ItemProperty $_.PSPath
     $out += [pscustomobject]@{ name = [string]$p.DriverDesc; vram = [double]$m } } }
 ConvertTo-Json -Compress -InputObject @($out)`;
 
+// Apple Silicon has no graphics memory of its own: by default macOS lets the graphics use about
+// two thirds of the shared memory, three quarters on Macs with more than 36 GB.
+function appleGpuMemory(ram) {
+  return ram * (ram > 36 ? 0.75 : 2 / 3);
+}
+
 async function detectGpus() {
   const gpus = [];
+  if (process.platform === 'darwin') {
+    // hw.optional.arm64 is 1 on Apple Silicon, even when this copy runs as Intel code under Rosetta
+    if ((await run('/usr/sbin/sysctl', ['-n', 'hw.optional.arm64'])).trim() === '1') {
+      const chip = (await run('/usr/sbin/sysctl', ['-n', 'machdep.cpu.brand_string'])).trim() || 'Apple Silicon';
+      gpus.push({ name: `${chip} graphics`, vram: appleGpuMemory(os.totalmem() / GB), kind: 'apple', shared: true });
+    }
+    return gpus;
+  }
   // NVIDIA reports exact memory through nvidia-smi.
   const smi = await run('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits']);
   for (const line of smi.split('\n')) {
@@ -195,14 +209,14 @@ async function moveModels(target, { move = true } = {}, progress = () => {}) {
 async function detect() {
   const cpus = os.cpus() || [];
   const gpus = await detectGpus();
-  const usable = gpus.filter((g) => g.kind === 'nvidia' || g.kind === 'amd').sort((a, b) => b.vram - a.vram)[0] || null;
+  const usable = gpus.filter((g) => g.kind === 'nvidia' || g.kind === 'amd' || g.kind === 'apple').sort((a, b) => b.vram - a.vram)[0] || null;
   return {
     ram: os.totalmem() / GB,
     freeRam: os.freemem() / GB,
     cores: cpus.length,
     cpu: (cpus[0] && cpus[0].model || '').replace(/\s+/g, ' ').trim(),
     gpus,
-    gpu: usable ? { name: usable.name, vram: usable.vram } : null,
+    gpu: usable ? { name: usable.name, vram: usable.vram, shared: !!usable.shared } : null,
     gpuNote: usable ? '' : (gpus.find((g) => g.kind === 'unsupported' || g.kind === 'other') ? `${gpus.find((g) => g.kind === 'unsupported' || g.kind === 'other').name} can't be used by Ollama to speed up AI, so models run on the processor.` : 'No graphics card that can speed up AI, so models run on the processor.'),
     disk: await freeDisk(await modelsDir()),
     modelsDir: await modelsDir(),
@@ -218,13 +232,15 @@ async function detect() {
  */
 function recommend(hw) {
   const vram = hw.gpu ? hw.gpu.vram : 0;
-  const ramBudget = hw.ram * 0.45; // leave the rest for Windows, the browser and Glazecode itself
+  // A Mac's graphics and processor share one memory, so a model can't sit partly in each.
+  const shared = !!(hw.gpu && hw.gpu.shared);
+  const ramBudget = hw.ram * 0.45; // leave the rest for the system, the browser and Glazecode itself
   const models = CATALOG.map((m) => {
     let rating;
     let why;
     if (hw.disk != null && hw.disk < m.download + 2) { rating = 'nodisk'; why = `needs ${m.download + 2} GB free disk space`; }
     else if (vram >= m.mem + 1) { rating = 'great'; why = 'runs on your graphics card: fast, and your PC stays responsive'; }
-    else if (vram >= m.mem * 0.6 && m.mem <= vram + ramBudget) { rating = m.params <= 7 ? 'ok' : 'slow'; why = 'runs partly on your graphics card'; }
+    else if (!shared && vram >= m.mem * 0.6 && m.mem <= vram + ramBudget) { rating = m.params <= 7 ? 'ok' : 'slow'; why = 'runs partly on your graphics card'; }
     else if (m.mem <= ramBudget) {
       rating = m.params <= 3 ? 'ok' : 'slow'; // on a processor, 7B+ models write a whole page in minutes, not seconds
       why = rating === 'ok' ? 'runs on your processor at a comfortable speed' : 'runs on your processor, but answers come slowly';
@@ -409,4 +425,4 @@ function connectSettings(model, plan) {
   };
 }
 
-module.exports = { CATALOG, CLOUD, sortModels, OLLAMA, INSTALLER_URL, gpuKind, detect, recommend, status, start, install, pull, tune, connectSettings, modelsDir, drives, moveModels, DEFAULT_MODELS };
+module.exports = { appleGpuMemory, CATALOG, CLOUD, sortModels, OLLAMA, INSTALLER_URL, gpuKind, detect, recommend, status, start, install, pull, tune, connectSettings, modelsDir, drives, moveModels, DEFAULT_MODELS };
