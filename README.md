@@ -192,5 +192,5 @@ A star on this repo helps too: it's how other people find it.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Built on [VSCodium](https://github.com/VSCodium/vscodium) and [Code - OSS](https://github.com/microsoft/vscode) (both MIT).
+MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Built on [VSCodium](https://github.com/VSCodium/vscodium) and [Code - OSS](https://github.com/microsoft/vscode) (both MIT).
 Not affiliated with Microsoft, VSCodium or Cursor. Provider logos in the AI setup come from [Simple Icons](https://simpleicons.org) (CC0) and are trademarks of their owners.

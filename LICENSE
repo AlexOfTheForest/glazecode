@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Glazecode is built on VSCodium (https://github.com/VSCodium/vscodium, MIT) and
-Code - OSS (https://github.com/microsoft/vscode, MIT). Their license texts and
-third-party notices ship inside the app (resources/app/LICENSE.txt and
-ThirdPartyNotices.txt). Glazecode is not affiliated with Microsoft, VSCodium or
-Cursor.
