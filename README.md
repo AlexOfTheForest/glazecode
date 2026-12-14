@@ -178,7 +178,7 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 Glazecode is free: no paywall, no ads, no account, and no paid referrals, so no provider pays to be suggested.
 If it helps you, you can support it on [Ko-fi](https://ko-fi.com/AlexOfTheForest)
-(also the **Sponsor** button at the top of this repo, or Settings → App → Support Glazecode in the app).
+(also the **Sponsor** button at the top of this repo, which goes to Ko-fi, or Settings → App → Support Glazecode in the app).
 A star on this repo helps too: it's how other people find it.
 
 ## License

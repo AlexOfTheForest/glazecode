@@ -288,7 +288,6 @@ function supportLinks() {
   try { sup = require(require('path').join(vscode.env.appRoot, 'product.json')).glazecodeSupport || {}; } catch { /* dev host */ }
   const icons = require('./brandicons');
   const out = [];
-  if (sup.githubSponsors) out.push({ id: 'sponsors', name: 'GitHub Sponsors', url: `https://github.com/sponsors/${sup.githubSponsors}`, icon: icons.sponsors });
   if (sup.kofi) out.push({ id: 'kofi', name: 'Ko-fi', url: `https://ko-fi.com/${sup.kofi}`, icon: icons.kofi });
   return out;
 }
