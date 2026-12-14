@@ -25,6 +25,13 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 - The extension marketplace ([Open VSX](https://open-vsx.org)) when you browse extensions, and periodically to check installed extensions for updates (`extensions.autoCheckUpdates`).
 - Whatever *you* do: git push/pull, extensions you install, URLs you open.
 
+**Websites Glazecode builds for you** load a few things from public servers when you (or your visitors) open them, like most websites do:
+- their fonts from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`)
+- with npm: `react`, `react-dom`, `lucide-react`, `tailwindcss`, `@tailwindcss/vite`, `vite` and `@vitejs/plugin-react` from the npm registry on `npm install`, as listed in the project's `package.json`
+- without npm: Tailwind from `cdn.jsdelivr.net` and the lucide icons from `unpkg.com`
+
+That is code in your project, not something Glazecode does in the background: you can change or remove any of it.
+
 **What is never sent:** telemetry, crash reports, usage analytics, an account ID, or your code to anyone except your own model endpoint. Telemetry is compiled out of VSCodium, and Glazecode sets `enableTelemetry: false` (see `build/patch-app.js`).
 
 **API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this). **GitHub Copilot** runs GitHub's own runtime (`copilot-runtime.exe`, signed by GitHub) as a separate process. Glazecode starts it with its tools, memory and cross-session store off, with Copilot's own telemetry switched off (`COPILOT_TELEMETRY_DISABLED=true` and `telemetryEnabled: false`), and with a clean environment so no other tokens from your PC reach it. The traffic log shows every prompt Glazecode hands to Copilot and every answer, but the runtime's own HTTPS requests to GitHub happen inside GitHub's code, so they don't appear there. GitHub's servers still see your requests, as with any cloud model. The add-on lives in Glazecode's own storage folder; **Stop and remove the add-on** deletes it.
