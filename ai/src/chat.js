@@ -816,9 +816,8 @@ class ChatViewProvider {
       const title = (brief.name || brief.business.split(/[,.(–-]/)[0] || path.basename(root)).trim().slice(0, 60);
       for (const [rel, content] of Object.entries(website.scaffold(brief, { title, vite, lang: website.LANG_CODE[website.language(goal)] || 'en' }))) {
         const full = path.join(root, rel);
-        if (fsp.existsSync(full)) continue;
         fsp.mkdirSync(path.dirname(full), { recursive: true });
-        fsp.writeFileSync(full, content);
+        try { fsp.writeFileSync(full, content, { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
       }
     }
     this.plan = { goal, web: true, vite, brief, tones: website.tones(list), steps: list.map((s) => ({ text: s.title, kind: s.kind, variant: s.variant, status: 'todo' })), index: 0, state: 'running' };

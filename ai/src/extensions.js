@@ -136,10 +136,10 @@ async function activate(context) {
 
   // An agent: shows up in the chat's mode menu, next to Agent, Ask and Team.
   context.subscriptions.push(glaze.registerAgent({
-    name: '${name.replace(/'/g, "\\'")}',
+    name: ${JSON.stringify(name)},
     mode: 'agent', // 'agent' builds and edits files, 'ask' only answers
     instructions: 'Keep every page fast and simple. Use plain HTML and CSS unless I ask for something else.',
-    from: '${name.replace(/'/g, "\\'")}',
+    from: ${JSON.stringify(name)},
   }));
 
   // A command: type /${cmd} in the chat. Text you return is sent to the chat as a message.
@@ -154,7 +154,7 @@ async function activate(context) {
 
   // Everything the editor offers works too, for example a command in the Command Palette:
   context.subscriptions.push(vscode.commands.registerCommand('${id}.hello', () => {
-    vscode.window.showInformationMessage('Hello from ${name.replace(/'/g, "\\'")}!');
+    vscode.window.showInformationMessage(${JSON.stringify(`Hello from ${name}!`)});
   }));
 }
 

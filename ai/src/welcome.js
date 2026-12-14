@@ -119,11 +119,11 @@ function writeLocale(locale) {
   const file = argvPath();
   let text = '{\n}\n';
   try { text = fs.readFileSync(file, 'utf8'); } catch { /* first start: no file yet */ }
-  const line = `"locale": "${locale}"`;
-  if (/"locale"\s*:\s*"[^"]*"/.test(text)) text = text.replace(/"locale"\s*:\s*"[^"]*"/, line);
+  const line = `"locale": ${JSON.stringify(String(locale))}`;
+  if (/"locale"\s*:\s*"[^"]*"/.test(text)) text = text.replace(/"locale"\s*:\s*"[^"]*"/, () => line);
   else {
     const body = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}')).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    text = text.replace('{', body.trim() ? `{\n\t${line},` : `{\n\t${line}`);
+    text = text.replace('{', () => (body.trim() ? `{\n\t${line},` : `{\n\t${line}`));
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);

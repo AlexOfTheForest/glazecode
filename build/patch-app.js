@@ -116,7 +116,7 @@ fs.writeFileSync(productPath, JSON.stringify(product, null, '\t'));
 // 3. Bundle the Glazecode core extension (AI, theme, home) as a built-in extension
 const extDst = path.join(res, 'extensions', 'glazecode-core');
 fs.rmSync(extDst, { recursive: true, force: true });
-fs.cpSync(path.join(root, 'ai'), extDst, { recursive: true, filter: (src) => !/node_modules|\.vsix$/.test(src) });
+fs.cpSync(path.join(root, 'ai'), extDst, { recursive: true, filter: (src) => !/(^|[\\/])node_modules([\\/]|$)|\.vsix$/.test(src) });
 step('built-in extension glazecode-core installed');
 
 // 4. Branding assets: icons, tiles, empty-editor watermark

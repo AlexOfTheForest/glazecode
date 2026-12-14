@@ -170,7 +170,7 @@
       rest = md.slice(think[0].length);
     }
     const parts = rest.split('```');
-    const bp = blockPaths.get(runId) || {};
+    const bp = blockPaths.get(runId) || [];
     parts.forEach((p, i) => {
       if (i % 2 === 1) {
         const nl = p.indexOf('\n');
@@ -600,7 +600,7 @@
           $('.content', current.el).innerHTML = current.raw ? render(current.raw, current.runId) : '<div class="prose muted">(no answer)</div>';
           current.el.classList.remove('live');
           if (m.interrupted) addResume(current.el, m.reason);
-          $('.meta', current.el).innerHTML = `${(m.ms / 1000).toFixed(1)}s${m.stopped ? ' · stopped' : ''}${m.requestId ? ` · <a data-log>request #${m.requestId}</a>` : ''}`;
+          $('.meta', current.el).innerHTML = `${(m.ms / 1000).toFixed(1)}s${m.stopped ? ' · stopped' : ''}${m.requestId ? ` · <a data-log>request #${Number(m.requestId) || ''}</a>` : ''}`;
         }
         current = null; setBusy(false); toBottom();
         break;
@@ -616,7 +616,7 @@
         break;
       }
       case 'fileStart':
-        if (m.block != null) { const bp = blockPaths.get(m.runId) || {}; bp[m.block] = m.path; blockPaths.set(m.runId, bp); }
+        if (Number.isInteger(m.block)) { const bp = blockPaths.get(m.runId) || []; bp[m.block] = String(m.path); blockPaths.set(m.runId, bp); }
         fstate.set(`${m.runId}|${m.path}`, { status: 'writing' }); rerender(m.runId); break;
       case 'repairFailed': {
         const a = answers.get(m.runId);

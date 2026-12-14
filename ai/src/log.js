@@ -78,7 +78,7 @@ function appendFile(record) {
 function show() { channel.show(true); }
 
 async function openFile() {
-  if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, '');
+  fs.closeSync(fs.openSync(filePath, 'a'));
   const doc = await vscode.workspace.openTextDocument(filePath);
   await vscode.window.showTextDocument(doc, { preview: true });
 }

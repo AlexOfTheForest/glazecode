@@ -555,11 +555,17 @@ function closeOf(code, at) {
   return -1;
 }
 
+function plainText(s) {
+  let prev;
+  do { prev = s; s = s.replace(/<[^>]*>|\{[^}]*\}/g, ''); } while (s !== prev);
+  return s.replace(/[<>]/g, '').trim();
+}
+
 function lintHeadings(rel, code, others) {
-  const h2 = (c) => ((c.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/) || [])[1] || '').replace(/<[^>]+>|\{[^}]*\}/g, '').trim();
+  const h2 = (c) => plainText((c.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/) || [])[1] || '');
   const mine = h2(code);
   if (!mine) return [];
-  const h1 = Object.values(others).map((c) => ((c.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || '').replace(/<[^>]+>|\{[^}]*\}/g, '').trim()).find(Boolean);
+  const h1 = Object.values(others).map((c) => plainText((c.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || '')).find(Boolean);
   if (h1 && h1.toLowerCase() === mine.toLowerCase()) return [`${rel}: its heading "${mine}" repeats the headline at the top of the page. Write a heading that says what this section is about.`];
   const same = Object.entries(others).find(([r, c]) => r.toLowerCase() !== rel.toLowerCase() && h2(c) === mine);
   return same ? [`${rel}: its heading "${mine}" is the same as in ${same[0]}. Write a heading that says what this section is about.`] : [];

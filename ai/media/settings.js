@@ -493,18 +493,18 @@
     </div>`;
   }
 
-  const cloudState = {};
+  const cloudState = new Map();
   function renderClouds() {
     const box = $('#clouds');
     if (!box || !state.cloud) return;
     let host = '';
     try { host = new URL(state.values.baseUrl).host; } catch { /* none */ }
     box.innerHTML = state.cloud.map((p) => {
-      const st = cloudState[p.id] || {};
+      const st = cloudState.get(p.id) || {};
       const active = state.values.apiType !== 'chatgpt' && host && host === new URL(p.baseUrl).host;
       return `<div class="cloud${active ? ' active' : ''}">
         <div class="c-top"><span class="mark${p.icon ? ' logo' : ''}" data-c="${esc((p.icon && p.icon.bg) || p.color)}">${logo(p) || esc(p.mark)}</span><div><b>${esc(p.name)}</b>${active ? '<em>connected</em>' : ''}<p>${esc(p.note)}</p></div></div>
-        <div class="c-btns"><button class="btn small" data-key="${p.id}">Get a key<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small ${active ? '' : 'primary'}" data-connect="${p.id}">${active ? 'Change' : 'Connect'}</button></div>
+        <div class="c-btns"><button class="btn small" data-key="${esc(p.id)}">Get a key<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small ${active ? '' : 'primary'}" data-connect="${esc(p.id)}">${active ? 'Change' : 'Connect'}</button></div>
         ${st.text ? `<div class="c-st ${st.busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text)}</div>` : ''}
       </div>`;
     }).join('');
@@ -671,7 +671,7 @@
     if (m.type === 'scan') { scanData = m; renderScan(); }
     if (m.type === 'progress') progress(m);
     if (m.type === 'setupDone') setupDone(m);
-    if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
+    if (m.type === 'cloud') { cloudState.set(m.id, m.cancelled ? {} : m); renderClouds(); }
     if (m.type === 'chatgpt') { planState = m.cancelled ? {} : m; renderPlan(); }
     if (m.type === 'modelsMove') { const el = $('#moveSt'); if (el) { el.hidden = false; el.textContent = m.text; el.className = `where-st ${m.fraction < 0 ? 'bad' : m.fraction >= 1 ? 'ok' : 'busy'}`; } }
     if (m.type === 'copilot') { copilotState = m.cancelled ? {} : m; renderPlan(); }

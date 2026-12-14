@@ -254,7 +254,7 @@ class AgentRun {
     // Changes not yet kept (e.g. an interrupted answer being continued) still diff against the older original.
     const pending = originals.has(full) && marks.has(full);
     const original = pending ? originals.get(full) : (exists ? fs.readFileSync(full, 'utf8') : '');
-    if (!exists) { fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, ''); }
+    if (!exists) { fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, '', { flag: 'a' }); }
     originals.set(full, original);
     marks.delete(full);
     const uri = vscode.Uri.file(full);

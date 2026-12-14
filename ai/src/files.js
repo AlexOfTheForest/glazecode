@@ -116,7 +116,7 @@ function codeBlocks(md) {
     // the path as the first line inside the block: ```jsx\nsrc/App.jsx\nimport …
     if (!b.file) {
       const nl = b.content.indexOf('\n');
-      const first = labelOf(nl < 0 ? '' : b.content.slice(0, nl).replace(/^\s*(\/\/|#|<!--|\/\*)\s*/, '').replace(/\s*(-->|\*\/)\s*$/, ''));
+      const first = labelOf(nl < 0 ? '' : b.content.slice(0, nl).replace(/^\s*(\/\/|#|<!--|\/\*)\s*/, '').replace(/\s*(--!?>|\*\/)\s*$/, ''));
       if (first && first.includes('/') || /^\w[\w.-]*\.(html?|css|jsx?|tsx?|json|md)$/i.test(first)) { b.file = first; b.content = b.content.slice(nl + 1); }
     }
     pending = '';

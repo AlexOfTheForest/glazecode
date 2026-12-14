@@ -196,7 +196,15 @@ async function install() {
   render(); changed.fire();
   const dir = path.join(os.tmpdir(), 'glazecode-update');
   fs.mkdirSync(dir, { recursive: true });
-  const setupPath = path.join(dir, available.setup.name);
+  // The file we run gets a name made here from the version, never the name GitHub sends (that one is only
+  // used to find its line in SHA256SUMS.txt)
+  if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(available.version)) {
+    busy = false;
+    render(); changed.fire();
+    vscode.window.showErrorMessage(`Update failed: unexpected version "${available.version}". Nothing was installed.`);
+    return;
+  }
+  const setupPath = path.join(dir, `Glazecode-Setup-${available.version}.exe`);
   const sumsPath = path.join(dir, 'SHA256SUMS.txt');
   try {
     await vscode.window.withProgress(
