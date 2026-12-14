@@ -1,0 +1,465 @@
+// Glazecode settings page (webview). Every control writes one glazecode.* setting.
+(function () {
+  const vscode = acquireVsCodeApi();
+  const send = (m) => vscode.postMessage(m);
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // ---------- the page, described as data ----------
+  const SECTIONS = [
+    { id: 'setup', title: 'AI setup', icon: '✦', rows: [{ kind: 'local' }, { kind: 'cloud' }] },
+    { id: 'model', title: 'Model', icon: '◆', rows: [
+      { kind: 'status' },
+      { key: 'apiType', label: 'API style', desc: 'Most self-hosted servers (Ollama, LM Studio, vLLM, llama.cpp) speak the OpenAI style.', type: 'seg', options: [['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic']] },
+      { key: 'baseUrl', label: 'Server address', desc: 'The base URL of your model server, usually ending in /v1.', type: 'text', placeholder: 'http://localhost:11434/v1', mono: true },
+      { key: 'chatModel', label: 'Chat model', desc: 'The model that answers in the chat and builds projects.', type: 'text', placeholder: 'e.g. qwen2.5-coder:14b', mono: true, button: ['Pick…', 'glazecode.configureModel'] },
+      { key: 'temperature', label: 'Creativity', desc: 'Low is precise and repeatable, high is more varied. 0.2 suits code.', type: 'range', min: 0, max: 1, step: 0.05, fmt: (v) => v.toFixed(2) },
+      { key: 'maxTokens', label: 'Longest answer', desc: 'Upper limit per reply, in tokens. Cut-off answers continue automatically.', type: 'range', min: 512, max: 32768, step: 512, fmt: (v) => v.toLocaleString() },
+    ] },
+    { id: 'build', title: 'Building', icon: '▲', rows: [
+      { key: 'agent.stepByStep', label: 'Step-by-step mode', type: 'seg', options: [['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']], descs: {
+        auto: 'New websites, apps and long requests get a short plan first, then are built one small step at a time. Small requests are answered directly.',
+        always: 'Every request gets a plan first, then is built step by step.',
+        off: 'Every request is answered in one go.' } },
+      { key: 'agent.autoPreview', label: 'Show the preview automatically', desc: 'Open the live preview as soon as the first page is written.', type: 'toggle' },
+      { key: 'agent.autoRun', label: 'Run npm and the dev server', desc: 'Glazecode runs only npm install and npm run dev, in a terminal you can see. Never in Restricted Mode.', type: 'toggle' },
+      { key: 'agent.autoContinue', label: 'Continue cut-off answers', desc: 'When the connection drops or the answer hits the length limit, carry on where it stopped.', type: 'toggle' },
+      { key: 'agent.autoRepair', label: 'Repair errors automatically', desc: 'After building, check the editor, the browser console and the dev server, and let the AI fix what it finds (up to 3 times).', type: 'toggle' },
+      { key: 'maxContextChars', label: 'Project context', desc: 'How much of your project the AI sees with each message. More context is slower on small models.', type: 'range', min: 4000, max: 120000, step: 2000, fmt: (v) => `${Math.round(v / 1000)}k chars` },
+    ] },
+    { id: 'complete', title: 'Autocomplete', icon: '⌁', rows: [
+      { key: 'autocomplete.enabled', label: 'Suggest code while typing', desc: 'Grey inline suggestions; press Tab to accept.', type: 'toggle' },
+      { key: 'autocomplete.mode', label: 'How to ask', desc: 'Fill-in-the-middle is faster and better if your model supports it (most coder models do).', type: 'seg', options: [['fim', 'Fill-in-the-middle'], ['chat', 'Chat']] },
+      { key: 'autocomplete.model', label: 'Autocomplete model', desc: 'Leave empty to use the chat model. A small, fast model works best.', type: 'text', placeholder: 'same as chat model', mono: true },
+      { key: 'autocomplete.debounceMs', label: 'Wait before suggesting', desc: 'Pause after your last keystroke before asking the model.', type: 'range', min: 100, max: 1500, step: 50, fmt: (v) => `${v} ms` },
+    ] },
+    { id: 'privacy', title: 'Privacy & data', icon: '◎', rows: [
+      { kind: 'note', html: 'Glazecode has no account, no telemetry and no server of its own. Requests go only to the model server you set above.' },
+      { key: 'log.saveToDisk', label: 'Keep a traffic log', desc: 'Save every request to your model server in a local file, with API keys removed, so you can check what was sent.', type: 'toggle', buttons: [['Open log', 'glazecode.openLog'], ['Open file', 'glazecode.openLogFile']] },
+      { key: 'log.includeAutocomplete', label: 'Log autocomplete requests too', desc: 'These are frequent; turn off to keep the log short.', type: 'toggle' },
+      { kind: 'chats' },
+    ] },
+    { id: 'app', title: 'App', icon: '●', rows: [
+      { kind: 'support' },
+      { key: 'home.showOnStartup', label: 'Show Home when Glazecode starts', type: 'toggle' },
+      { key: 'update.checkAutomatically', label: 'Check for updates', desc: 'Looks at the Glazecode releases on GitHub once a day. Updates are only installed when you click Install.', type: 'toggle', buttons: [['Check now', 'glazecode.checkForUpdates']] },
+      { kind: 'links', title: 'Look', items: [['Color theme…', 'workbench.action.selectTheme'], ['File icons…', 'workbench.action.selectIconTheme']] },
+      { kind: 'links', title: 'Editor tools', items: [['Command Palette', 'workbench.action.showCommands'], ['Extensions', 'workbench.view.extensions'], ['Keyboard shortcuts', 'workbench.action.openGlobalKeybindings'], ['Snippets', 'workbench.action.openSnippets'], ['Tasks', 'workbench.action.tasks.runTask'], ['Profiles', 'workbench.profiles.actions.manageProfiles']] },
+      { kind: 'links', title: 'Every setting', items: [['All editor settings', 'workbench.action.openSettings'], ['Edit settings.json', 'workbench.action.openSettingsJson']] },
+    ] },
+    { id: 'advanced', title: 'Advanced', icon: '⋯', rows: [
+      { key: 'systemPrompt', label: 'Custom instructions', desc: 'Replaces Glazecode\'s built-in instructions for the chat. Leave empty to use the default.', type: 'area', placeholder: 'Glazecode default' },
+    ] },
+  ];
+
+  let state = { values: {}, hasKey: false, chats: 0, version: '' };
+  const rowEls = new Map();
+
+  // ---------- controls ----------
+  function toggle(row) {
+    const b = document.createElement('button');
+    b.className = 'switch';
+    b.setAttribute('role', 'switch');
+    b.addEventListener('click', () => { const v = !b.classList.contains('on'); paintToggle(b, v); send({ type: 'set', key: row.key, value: v }); });
+    return b;
+  }
+  function paintToggle(b, v) { b.classList.toggle('on', !!v); b.setAttribute('aria-checked', String(!!v)); }
+
+  function seg(row) {
+    const box = document.createElement('div');
+    box.className = 'seg';
+    box.innerHTML = '<span class="thumb"></span>' + row.options.map(([v, l]) => `<button data-v="${esc(v)}">${esc(l)}</button>`).join('');
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      paintSeg(box, b.dataset.v, row);
+      send({ type: 'set', key: row.key, value: b.dataset.v });
+    });
+    return box;
+  }
+  function paintSeg(box, v, row) {
+    const btns = [...box.querySelectorAll('button')];
+    const b = btns.find((x) => x.dataset.v === v) || btns[0];
+    btns.forEach((x) => x.classList.toggle('on', x === b));
+    const th = $('.thumb', box);
+    requestAnimationFrame(() => { th.style.width = b.offsetWidth + 'px'; th.style.transform = `translateX(${b.offsetLeft - 3}px)`; });
+    if (row.descs) { const d = $('.desc', rowEls.get(row.key)); d.textContent = row.descs[v] || ''; }
+  }
+
+  function range(row) {
+    const box = document.createElement('div');
+    box.className = 'range';
+    box.innerHTML = `<input type="range" min="${row.min}" max="${row.max}" step="${row.step}"><output></output>`;
+    const inp = $('input', box);
+    let t;
+    inp.addEventListener('input', () => {
+      paintRange(box, Number(inp.value), row);
+      clearTimeout(t);
+      t = setTimeout(() => send({ type: 'set', key: row.key, value: Number(inp.value) }), 250);
+    });
+    return box;
+  }
+  function paintRange(box, v, row) {
+    const inp = $('input', box);
+    if (Number(inp.value) !== v) inp.value = v;
+    const p = (v - row.min) / (row.max - row.min);
+    inp.style.setProperty('--p', Math.max(0, Math.min(1, p)));
+    $('output', box).textContent = row.fmt ? row.fmt(v) : v;
+  }
+
+  function text(row, area) {
+    const box = document.createElement('div');
+    box.className = 'field' + (row.mono ? ' mono' : '') + (area ? ' area' : '');
+    box.innerHTML = (area ? `<textarea rows="5" placeholder="${esc(row.placeholder || '')}"></textarea>` : `<input type="text" spellcheck="false" placeholder="${esc(row.placeholder || '')}">`) + '<span class="saved">saved</span>';
+    const inp = $(area ? 'textarea' : 'input', box);
+    const commit = () => {
+      const v = inp.value.trim();
+      if (v === String(state.values[row.key] ?? '')) return;
+      send({ type: 'set', key: row.key, value: v });
+      box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+    };
+    inp.addEventListener('change', commit);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !area) inp.blur(); });
+    return box;
+  }
+
+  function buttons(list) {
+    const b = document.createElement('div');
+    b.className = 'btns';
+    b.innerHTML = list.map(([l, cmd]) => `<button class="btn" data-cmd="${esc(cmd)}">${esc(l)}</button>`).join('');
+    return b;
+  }
+
+  // ---------- build the page ----------
+  function build() {
+    const app = $('#app');
+    app.innerHTML = `
+      <aside class="nav">
+        <div class="brand"><svg viewBox="0 0 24 24"><rect class="tile" x="1" y="1" width="22" height="22" rx="5"/><rect class="glass" x="9.8" y="8.9" width="4.4" height="8.1"/><g class="ink"><rect x="5" y="5" width="9.2" height="11.1"/><rect x="9.8" y="7.9" width="9.2" height="11.1"/></g></svg><span>Settings</span></div>
+        <nav>${SECTIONS.map((s) => `<a href="#${s.id}" data-sec="${s.id}"><i>${s.icon}</i>${esc(s.title)}</a>`).join('')}<span class="hl"></span></nav>
+        <div class="ver" id="ver"></div>
+      </aside>
+      <main id="main"></main>`;
+    const main = $('#main');
+    for (const s of SECTIONS) {
+      const sec = document.createElement('section');
+      sec.id = 'sec-' + s.id;
+      sec.innerHTML = `<h2>${esc(s.title)}</h2><div class="card"></div>`;
+      const card = $('.card', sec);
+      for (const row of s.rows) card.appendChild(buildRow(row));
+      main.appendChild(sec);
+    }
+    // nav: smooth scroll + highlight the visible section
+    app.addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-sec]');
+      if (a) { e.preventDefault(); document.getElementById('sec-' + a.dataset.sec).scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      const b = e.target.closest('[data-cmd]');
+      if (b) { press(b); send({ type: 'command', command: b.dataset.cmd }); }
+      if (e.target.closest('[data-test]')) { press(e.target.closest('[data-test]')); testing(); send({ type: 'test' }); }
+      if (e.target.closest('[data-clear]')) send({ type: 'clearChats' });
+    });
+    // highlight the section whose heading has scrolled past the top
+    const secs = [...main.querySelectorAll('section')];
+    let ticking = false;
+    main.addEventListener('scroll', () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        let cur = secs[0];
+        for (const s of secs) if (s.offsetTop - main.scrollTop <= 90) cur = s;
+        highlight(cur.id.slice(4));
+      });
+    });
+    highlight(SECTIONS[0].id);
+  }
+
+  function press(el) { el.classList.remove('pressed'); void el.offsetWidth; el.classList.add('pressed'); }
+
+  function highlight(id) {
+    const nav = $('.nav nav');
+    const a = $(`a[data-sec="${id}"]`, nav);
+    if (!a) return;
+    nav.querySelectorAll('a').forEach((x) => x.classList.toggle('on', x === a));
+    const hl = $('.hl', nav);
+    hl.style.transform = `translateY(${a.offsetTop}px)`;
+    hl.style.height = a.offsetHeight + 'px';
+  }
+
+  function buildRow(row) {
+    const el = document.createElement('div');
+    if (row.kind === 'status') {
+      el.className = 'row status';
+      el.innerHTML = `<div class="st-main"><span class="dot"></span><div><div class="st-model" id="stModel"></div><div class="st-host" id="stHost"></div></div></div>
+        <div class="btns"><button class="btn primary" data-test>Test connection</button><button class="btn" data-cmd="glazecode.configureModel">Change model…</button><button class="btn" data-cmd="glazecode.setApiKey" id="keyBtn">Set API key…</button></div>
+        <div class="test" id="testOut"></div>`;
+      return el;
+    }
+    if (row.kind === 'support') {
+      el.className = 'row support';
+      el.id = 'supportRow';
+      el.innerHTML = '<div class="txt"><div class="label">Support Glazecode</div><div class="desc">Glazecode is free, with no paywall, ads or paid referrals. If it helps you, a small tip keeps it going.</div></div><div class="btns" id="supportBtns"></div>';
+      return el;
+    }
+    if (row.kind === 'local') return localRow(el);
+    if (row.kind === 'cloud') return cloudRow(el);
+    if (row.kind === 'note') { el.className = 'row note'; el.innerHTML = row.html; return el; }
+    if (row.kind === 'chats') {
+      el.className = 'row';
+      el.innerHTML = '<div class="txt"><div class="label">Saved chats</div><div class="desc" id="chatsDesc"></div></div>';
+      el.appendChild(buttons([['Browse…', 'glazecode.chatHistory']]));
+      const del = document.createElement('button'); del.className = 'btn danger'; del.dataset.clear = '1'; del.textContent = 'Delete all';
+      $('.btns', el).appendChild(del);
+      return el;
+    }
+    if (row.kind === 'links') { el.className = 'row links'; if (row.title) el.innerHTML = `<div class="txt"><div class="label">${esc(row.title)}</div></div>`; el.appendChild(buttons(row.items)); return el; }
+
+    el.className = 'row' + (row.type === 'area' || row.type === 'range' ? ' wide' : '');
+    el.innerHTML = `<div class="txt"><div class="label">${esc(row.label)}</div><div class="desc">${esc(row.desc || '')}</div></div>`;
+    const ctl = row.type === 'toggle' ? toggle(row) : row.type === 'seg' ? seg(row) : row.type === 'range' ? range(row) : text(row, row.type === 'area');
+    ctl.classList.add('ctl');
+    if (row.type === 'text' && row.button) {
+      const wrap = document.createElement('div'); wrap.className = 'ctl inline';
+      wrap.appendChild(ctl); wrap.appendChild(buttons([row.button]));
+      el.appendChild(wrap);
+    } else el.appendChild(ctl);
+    if (row.buttons) $('.txt', el).appendChild(buttons(row.buttons));
+    rowEls.set(row.key, el);
+    return el;
+  }
+
+  function testing() { const o = $('#testOut'); o.className = 'test busy'; o.textContent = 'testing…'; }
+
+  // ---------- fill in values ----------
+  function paint() {
+    const v = state.values;
+    for (const s of SECTIONS) for (const row of s.rows) {
+      if (!row.key) continue;
+      if (!rowEls.has(row.key)) continue;
+      const el = rowEls.get(row.key);
+      const ctl = $('.switch, .seg, .range, .field', el);
+      if (row.type === 'toggle') paintToggle(ctl, v[row.key]);
+      else if (row.type === 'seg') paintSeg(ctl, v[row.key], row);
+      else if (row.type === 'range') paintRange(ctl, Number(v[row.key]), row);
+      else { const i = $('input, textarea', ctl); if (document.activeElement !== i) i.value = v[row.key] ?? ''; }
+    }
+    // dependent rows look inactive
+    const dim = (key, off) => { const el = rowEls.get(key); if (el) el.classList.toggle('dim', off); };
+    ['autocomplete.mode', 'autocomplete.model', 'autocomplete.debounceMs'].forEach((k) => dim(k, !v['autocomplete.enabled']));
+    dim('log.includeAutocomplete', !v['log.saveToDisk']);
+
+    let host = v.baseUrl;
+    try { host = new URL(v.baseUrl).host; } catch { /* keep */ }
+    $('#stModel').textContent = v.chatModel || 'no model chosen yet';
+    $('#stModel').classList.toggle('none', !v.chatModel);
+    $('#stHost').textContent = `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
+    $('#keyBtn').textContent = state.hasKey ? 'Change API key…' : 'Set API key…';
+    $('#chatsDesc').textContent = `${state.chats} chat${state.chats === 1 ? '' : 's'} stored on this PC only.`;
+    $('#ver').textContent = state.version ? `Glazecode ${state.version}` : '';
+  }
+
+  // ---------- AI setup: this PC ----------
+  const RATING = {
+    great: ['Fast', 'good'], ok: ['Works well', 'good'], slow: ['Slow', 'warn'], toobig: ['Too big', 'no'], nodisk: ['No space', 'no'],
+  };
+  const STAGES = {
+    installer: 'Downloading Ollama, the free app that runs models', verify: 'Checking that the installer is signed by Ollama', install: 'Installing Ollama',
+    start: 'Starting Ollama', model: 'Downloading the model', tune: 'Preparing the model for coding', connect: 'Connecting Glazecode', check: 'Testing the connection',
+  };
+  const fmtGB = (n) => (n == null ? '?' : n >= 10 ? Math.round(n) + ' GB' : (Math.round(n * 10) / 10) + ' GB');
+  let scanData = null;
+  let chosen = null;
+  let showAll = false;
+  let busy = false;
+  let lastResult = ''; // the finished / failed message, kept across re-renders
+
+  function localRow(el) {
+    el.className = 'row local';
+    el.innerHTML = `
+      <div class="su-head">
+        <div class="su-icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+        <div class="txt"><div class="label">Run AI on this PC</div>
+          <div class="desc">Free and private: nothing you write leaves your PC, and it works offline. Glazecode checks what your PC can handle, then downloads and connects a coding model for you.</div></div>
+        <button class="btn primary" data-scan>Check my PC</button>
+      </div>
+      <div class="su-body" id="suBody"></div>`;
+    return el;
+  }
+
+  function scanning() {
+    $('#suBody').innerHTML = '<div class="su-scan"><span class="spin"></span>Looking at memory, processor, graphics card and free space…</div>';
+    $('[data-scan]').disabled = true;
+  }
+
+  function renderScan() {
+    const body = $('#suBody');
+    const d = scanData;
+    $('[data-scan]').disabled = busy;
+    $('[data-scan]').textContent = 'Check again';
+    if (d.error) { body.innerHTML = `<div class="su-msg bad">Couldn't check this PC: ${esc(d.error)}</div>`; return; }
+    const { hw, plan, ollama, current } = d;
+    const rec = plan.models.find((m) => m.recommended);
+    if (!chosen || !plan.models.some((m) => m.id === chosen && usable(m))) chosen = rec ? rec.id : null;
+    const gpuText = hw.gpu ? `${hw.gpu.name} · ${fmtGB(hw.gpu.vram)}` : (hw.gpus[0] ? hw.gpus[0].name : 'none found');
+    const chips = [
+      ['Memory', fmtGB(hw.ram), hw.ram >= 16 ? 'good' : hw.ram >= 8 ? 'warn' : 'no'],
+      ['Processor', `${hw.cores} threads`, hw.cores >= 8 ? 'good' : 'warn', hw.cpu],
+      ['Graphics for AI', hw.gpu ? fmtGB(hw.gpu.vram) : 'not usable', hw.gpu ? (hw.gpu.vram >= 8 ? 'good' : 'warn') : 'no', gpuText],
+      ['Free space', fmtGB(hw.disk), hw.disk == null || hw.disk >= 12 ? 'good' : hw.disk >= 5 ? 'warn' : 'no'],
+    ];
+    const V = {
+      strong: ['Your PC can run a good coding model', `${rec ? rec.name : 'A model'} runs on your graphics card, so answers come quickly and your PC stays responsive.`],
+      basic: ['Your PC can run small models, but be aware', `${esc(hw.gpuNote)} Small models are fine for simple pages and quick fixes, but they make more mistakes on bigger apps and each answer takes a while. For the best results, use a cloud AI (below).`],
+      weak: ['Honestly: this PC is too weak for local AI', `With ${fmtGB(hw.ram)} of memory and no graphics card that can speed up AI, a model would answer very slowly and make your PC sluggish while it works. Use a cloud AI instead (below): it takes a minute to set up and runs on any PC.`],
+    }[plan.verdict];
+    const onLocal = /\/\/(127\.0\.0\.1|localhost):11434/.test(current.baseUrl || '') && current.chatModel;
+    const list = plan.verdict === 'weak' && !showAll ? [] : plan.models;
+    body.innerHTML = `
+      <div class="hw">${chips.map(([k, v, tone, title]) => `<div class="chip ${tone}" title="${esc(title || '')}"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      <div class="verdict ${plan.verdict}"><i></i><div><b>${V[0]}</b><p>${V[1]}</p></div></div>
+      ${ollama.running ? `<div class="su-msg">Ollama ${esc(ollama.version || '')} is already running on this PC${ollama.models.length ? ` · ${ollama.models.length} model${ollama.models.length === 1 ? '' : 's'} downloaded` : ''}.${onLocal ? ` Glazecode uses <code>${esc(current.chatModel)}</code>.` : ''}</div>` : ''}
+      <div class="models">${list.map((m) => {
+        const [label, tone] = RATING[m.rating];
+        const have = ollama.models.some((x) => x.id === m.id);
+        return `<button class="model${m.id === chosen ? ' on' : ''}${usable(m) ? '' : ' off'}" data-model="${esc(m.id)}" ${usable(m) ? '' : 'disabled'}>
+          <span class="radio"></span>
+          <span class="m-main"><span class="m-name">${esc(m.name)}${m.recommended ? '<em>best for this PC</em>' : ''}</span><span class="m-good">${esc(m.good)}</span><span class="m-why">${esc(m.why)}</span></span>
+          <span class="m-side"><span class="badge ${tone}">${label}</span><span class="m-size">${have ? 'downloaded' : fmtGB(m.download)}</span></span>
+        </button>`;
+      }).join('')}</div>
+      ${plan.verdict === 'weak' ? `<button class="link" data-showall>${showAll ? 'Hide local models' : 'Show local models anyway'}</button>` : ''}
+      ${list.length ? `<div class="su-go"><button class="btn primary big" data-setup ${chosen && !busy ? '' : 'disabled'}>${goLabel()}</button>
+        <span class="fine">Uses Ollama, a free open-source app that runs the model in the background. You'll be asked before anything is downloaded.</span></div>` : ''}
+      <div class="progress${lastResult ? ' on' : ''}" id="suProg">${lastResult}</div>`;
+  }
+
+  const usable = (m) => m.rating !== 'toobig' && m.rating !== 'nodisk';
+  function goLabel() {
+    const m = scanData && scanData.plan.models.find((x) => x.id === chosen);
+    if (!m) return 'Download & connect';
+    const have = scanData.ollama.models.some((x) => x.id === m.id);
+    return have ? `Connect ${m.name}` : `Download & connect · ${fmtGB(m.download)}`;
+  }
+
+  let stagesSeen = [];
+  function progress(m) {
+    const box = $('#suProg');
+    if (!box) return;
+    const fresh = !stagesSeen.includes(m.stage);
+    if (fresh) stagesSeen.push(m.stage);
+    const pct = m.total ? Math.min(100, (m.done / m.total) * 100) : null;
+    const numText = pct != null ? `${fmtGB(m.done / 1073741824)} of ${fmtGB(m.total / 1073741824)}` : '';
+    if (!fresh && $('ol', box)) { // same step: update the numbers in place so the spinner keeps turning
+      const cur = $('li.cur', box);
+      let num = $('.num', cur);
+      if (numText && !num) { num = document.createElement('span'); num.className = 'num'; cur.append(' ', num); }
+      if (num) num.textContent = numText;
+      const bar = $('.bar', box);
+      bar.classList.toggle('indet', pct == null);
+      $('span', bar).style.width = (pct == null ? 100 : pct.toFixed(1)) + '%';
+      return;
+    }
+    box.className = 'progress on live';
+    box.innerHTML = `<ol>${stagesSeen.map((s, i) => {
+      const cur = i === stagesSeen.length - 1;
+      return `<li class="${cur ? 'cur' : 'done'}${cur && fresh ? ' new' : ''}"><i></i>${esc(STAGES[s] || s)}${cur && numText ? ` <span class="num">${numText}</span>` : ''}</li>`;
+    }).join('')}</ol>
+      <div class="bar${pct == null ? ' indet' : ''}"><span></span></div>
+      <button class="btn small" data-cancel>Stop</button>`;
+    $('.bar span', box).style.width = (pct == null ? 100 : pct.toFixed(1)) + '%';
+  }
+
+  function setupDone(m) {
+    busy = false;
+    stagesSeen = [];
+    lastResult = m.cancelled && !m.text ? '' : m.ok
+      ? `<div class="done-big"><span class="tick">✓</span><div><b>All set.</b> ${esc(m.text)}<br><span class="fine">Open the chat and ask for something, like "make a website about my dog".</span></div></div>`
+      : `<div class="su-msg ${m.cancelled ? '' : 'bad'}">${esc(m.text)}</div>`;
+    if (scanData) renderScan();
+    if (m.ok) send({ type: 'scan' });
+  }
+
+  // ---------- AI setup: cloud ----------
+  function cloudRow(el) {
+    el.className = 'row cloudrow';
+    el.innerHTML = `
+      <div class="su-head">
+        <div class="su-icon"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5H7z"/></svg></div>
+        <div class="txt"><div class="label">Or use a cloud AI</div>
+          <div class="desc">Best for older PCs and for the strongest models. You create an account with a provider and pay them per use (a small app usually costs cents), or use a free tier. A ChatGPT Plus or Claude Pro subscription does not include this: you need an API key.</div></div>
+      </div>
+      <div class="clouds" id="clouds"></div>`;
+    return el;
+  }
+
+  // Bundled brand marks (ai/src/brandicons.js, from the extension itself, not from the network).
+  function logo(p) {
+    const i = p.icon;
+    if (!i) return '';
+    if (typeof i === 'string') return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${esc(i)}"/></svg>`;
+    if (i.svg) return `<svg viewBox="0 0 24 24" aria-hidden="true" class="color">${i.svg}</svg>`;
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${esc(i.fg)}" fill-rule="evenodd" d="${esc(i.d)}"/></svg>`;
+  }
+
+  const cloudState = {};
+  function renderClouds() {
+    const box = $('#clouds');
+    if (!box || !state.cloud) return;
+    let host = '';
+    try { host = new URL(state.values.baseUrl).host; } catch { /* none */ }
+    box.innerHTML = state.cloud.map((p) => {
+      const st = cloudState[p.id] || {};
+      const active = host && host === new URL(p.baseUrl).host;
+      return `<div class="cloud${active ? ' active' : ''}">
+        <div class="c-top"><span class="mark${p.icon ? ' logo' : ''}" data-c="${esc((p.icon && p.icon.bg) || p.color)}">${logo(p) || esc(p.mark)}</span><div><b>${esc(p.name)}</b>${active ? '<em>connected</em>' : ''}<p>${esc(p.note)}</p></div></div>
+        <div class="c-btns"><button class="btn small" data-key="${p.id}">Get a key ↗</button><button class="btn small ${active ? '' : 'primary'}" data-connect="${p.id}">${active ? 'Change' : 'Connect'}</button></div>
+        ${st.text ? `<div class="c-st ${st.busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text)}</div>` : ''}
+      </div>`;
+    }).join('');
+    // inline style attributes are blocked by the page's security policy; set colours from script
+    box.querySelectorAll('.mark').forEach((m) => m.style.setProperty('--c', m.dataset.c));
+  }
+
+  function renderSupport() {
+    const row = $('#supportRow');
+    const list = state.support || [];
+    row.hidden = !list.length;
+    $('#supportBtns').innerHTML = list.map((l) => `<button class="btn heart" data-support="${esc(l.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${esc(l.icon)}"/></svg>${esc(l.name)}</button>`).join('');
+  }
+
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    const sp = t.closest('[data-support]');
+    if (sp) { press(sp); send({ type: 'support', id: sp.dataset.support }); }
+    if (t.closest('[data-scan]')) { press(t.closest('[data-scan]')); scanning(); send({ type: 'scan' }); }
+    const mb = t.closest('[data-model]');
+    if (mb && !mb.disabled && !busy) { chosen = mb.dataset.model; document.querySelectorAll('.model').forEach((x) => x.classList.toggle('on', x === mb)); $('[data-setup]').textContent = goLabel(); }
+    if (t.closest('[data-showall]')) { showAll = !showAll; renderScan(); }
+    const go = t.closest('[data-setup]');
+    if (go && !go.disabled && chosen) { press(go); busy = true; lastResult = ''; go.disabled = true; $('[data-scan]').disabled = true; stagesSeen = []; send({ type: 'localSetup', model: chosen }); }
+    if (t.closest('[data-cancel]')) send({ type: 'localCancel' });
+    const k = t.closest('[data-key]');
+    if (k) { press(k); send({ type: 'cloudKeyPage', id: k.dataset.key }); }
+    const c = t.closest('[data-connect]');
+    if (c) { press(c); send({ type: 'cloudConnect', id: c.dataset.connect }); }
+  });
+
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m.type === 'scan') { scanData = m; renderScan(); }
+    if (m.type === 'progress') progress(m);
+    if (m.type === 'setupDone') setupDone(m);
+    if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
+    if (m.type === 'goto') { const s = document.getElementById('sec-' + m.id); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (m.type === 'state') { state = m; paint(); renderClouds(); renderSupport(); document.body.classList.add('ready'); }
+    if (m.type === 'test') {
+      const o = $('#testOut');
+      o.className = 'test ' + (m.ok ? 'ok' : 'bad');
+      o.textContent = (m.ok ? '✓ ' : '✕ ') + m.text;
+      $('.status .dot').className = 'dot ' + (m.ok ? 'ok' : 'bad');
+    }
+  });
+
+  build();
+  send({ type: 'ready' });
+})();

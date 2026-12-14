@@ -1,0 +1,759 @@
+// The chat panel (sidebar webview). The UI lives in media/chat.js + media/chat.css.
+const vscode = require('vscode');
+const path = require('path');
+const os = require('os');
+const fsp = require('fs');
+const crypto = require('crypto');
+const providers = require('./providers');
+const inlineEdit = require('./inlineEdit');
+const files = require('./files');
+const preview = require('./preview');
+const agent = require('./agent');
+const devserver = require('./devserver');
+const project = require('./project');
+const chats = require('./chats');
+const planner = require('./plan');
+
+const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
+const SAVE_KEY = 'glazecode.chat';
+const MAX_REPAIRS = 3;
+const PROJECTS = path.join(os.homedir(), 'Documents', 'Glazecode Projects');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stripThink = (t) => t.replace(/^\s*<think>[\s\S]*?(<\/think>\s*|$)/, '');
+
+/** A plan saved while running was cut off by a closed window: show it as paused. */
+function restorePlan(p) {
+  if (!p || !Array.isArray(p.steps)) return null;
+  if (p.state === 'running' || p.state === 'planning') {
+    if (!p.steps.length) return null;
+    p.state = 'paused';
+    const s = p.steps[p.index];
+    if (s && s.status === 'active') s.status = 'paused';
+  }
+  return p;
+}
+
+const DEFAULT_SYSTEM = [
+  'You are Glazecode, an AI coding assistant built into a code editor.',
+  'Be concise and concrete. Use fenced code blocks with a language tag for code.',
+  'When changing existing code, show the full updated function or section so it can be applied directly.',
+  'If the provided context is not enough, say what is missing instead of guessing.',
+].join(' ');
+
+class ChatViewProvider {
+  constructor(context) {
+    this.context = context;
+    this.messages = []; // [{role, content, display, contextLabels}]
+    this.attachments = []; // [{label, uri}]
+    this.includeEditor = true;
+    this.busy = null;
+    this.runs = new Map(); // runId -> AgentRun
+    this.runSeq = 0;
+    this.repairAttempt = 0;
+    this.netRetries = 0;
+    this.verifyToken = 0;
+    this.contextFiles = [];
+    this.plan = null; // step-by-step mode: { goal, steps: [{text, status}], index, state }
+    this.lastOutcome = null; // how the last answer ended: ok | cut | stopped | failed
+    this.projectRoot = null; // where chat-created files go when no folder is open
+    // Restore the last chat so a closed window or crash doesn't lose it.
+    const saved = context.globalState.get(SAVE_KEY);
+    this.chatId = (saved && saved.id) || chats.newId();
+    if (saved && Array.isArray(saved.messages)) {
+      this.messages = saved.messages;
+      if (saved.projectRoot && fsp.existsSync(saved.projectRoot)) this.projectRoot = saved.projectRoot;
+      this.plan = restorePlan(saved.plan);
+    }
+    let timer;
+    const refresh = () => { clearTimeout(timer); timer = setTimeout(() => this.pushContext(), 150); };
+    context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor(refresh),
+      vscode.window.onDidChangeTextEditorSelection(refresh),
+      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('glazecode') && this.pushModel()),
+    );
+  }
+
+  // The project folder also drives the Explorer's "Project" section.
+  get projectRoot() { return this._projectRoot; }
+  set projectRoot(v) { this._projectRoot = v; project.setRoot(v); }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
+    view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+    view.webview.html = this.html(view.webview, media);
+    view.webview.onDidReceiveMessage((m) => this.onMessage(m));
+  }
+
+  post(msg) { if (this.view) this.view.webview.postMessage(msg); }
+
+  async reveal() {
+    await vscode.commands.executeCommand('glazecode.chat.focus');
+    this.post({ type: 'focus' });
+  }
+
+  clear() {
+    this.projectRoot = null; // a new chat starts a new project (unless a folder is open)
+    this.noInfer = true;
+    if (this.busy) this.busy.abort();
+    this.save(); // the old chat stays in the history
+    this.chatId = chats.newId();
+    this.plan = null;
+    this.messages = [];
+    this.attachments = [];
+    this.save();
+    this.post({ type: 'cleared' });
+    this.pushContext();
+  }
+
+  /** The few latest chats, shown on the empty chat screen. */
+  pushRecent() {
+    const items = chats.list(this.context.globalState).filter((x) => x.id !== this.chatId).slice(0, 4)
+      .map((x) => ({ id: x.id, title: x.title, when: chats.ago(x.updated), project: x.projectRoot ? path.basename(x.projectRoot) : '' }));
+    this.post({ type: 'recent', items });
+  }
+
+  pushHistory() {
+    this.post({ type: 'history', items: this.messages.map((x) => ({ role: x.role, text: x.display ?? x.content, contextLabels: x.contextLabels, kind: x.kind, interrupted: x.interrupted, errors: x.errors })) });
+    if (this.plan) this.postPlan();
+  }
+
+  postPlan() { this.post({ type: 'plan', plan: this.plan }); }
+
+  /** Pick an earlier chat (or delete one) from the history. */
+  async showChats() {
+    this.save();
+    const qp = vscode.window.createQuickPick();
+    const del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete this chat' };
+    const fill = () => {
+      const items = [{ label: '$(add) New chat', id: null }];
+      for (const c of chats.list(this.context.globalState)) {
+        const n = c.messages.filter((m) => m.role === 'user' && m.kind !== 'repair').length;
+        items.push({
+          label: (c.id === this.chatId ? '$(comment-discussion) ' : '$(comment) ') + c.title,
+          description: [c.id === this.chatId ? 'open now' : '', c.projectRoot ? path.basename(c.projectRoot) : ''].filter(Boolean).join(' · '),
+          detail: `${chats.ago(c.updated)} · ${n} question${n === 1 ? '' : 's'}`,
+          id: c.id,
+          buttons: [del],
+        });
+      }
+      qp.items = items;
+    };
+    qp.title = 'Chat history (stored only on this PC)';
+    qp.placeholder = 'Search earlier chats';
+    qp.matchOnDescription = true;
+    qp.matchOnDetail = true;
+    fill();
+    qp.onDidTriggerItemButton(async (e) => {
+      if (e.item.id === this.chatId) { qp.hide(); const old = e.item.id; this.clear(); return chats.remove(this.context.globalState, old); }
+      await chats.remove(this.context.globalState, e.item.id);
+      fill();
+    });
+    qp.onDidAccept(() => {
+      const pick = qp.selectedItems[0];
+      qp.hide();
+      if (!pick) return;
+      if (pick.id === null) return this.clear();
+      return this.openChat(pick.id);
+    });
+    qp.onDidHide(() => qp.dispose());
+    qp.show();
+  }
+
+  openChat(id) {
+    if (id === this.chatId) return;
+    const c = chats.get(this.context.globalState, id);
+    if (!c) return;
+    if (this.busy) this.busy.abort();
+    this.save();
+    this.chatId = c.id;
+    this.messages = c.messages.slice();
+    this.attachments = [];
+    this.runs.clear();
+    this.noInfer = true;
+    this.projectRoot = c.projectRoot && fsp.existsSync(c.projectRoot) ? c.projectRoot : null;
+    this.plan = restorePlan(c.plan);
+    this.save();
+    this.pushHistory();
+    this.pushContext();
+  }
+
+  pushModel() {
+    const c = providers.config();
+    let host = c.baseUrl;
+    try { host = new URL(c.baseUrl).host; } catch { /* keep raw */ }
+    this.post({ type: 'model', model: c.chatModel, host });
+  }
+
+  editorContext() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.uri.scheme === 'output') return null;
+    const doc = editor.document;
+    const r = this.root();
+    const name = r && doc.uri.scheme === 'file' && !path.relative(r, doc.uri.fsPath).startsWith('..') ? path.relative(r, doc.uri.fsPath).replace(/\\/g, '/') : vscode.workspace.asRelativePath(doc.uri, false);
+    const fence = doc.uri.scheme === 'file' ? `${path.extname(doc.fileName).slice(1) || doc.languageId} ${name}` : doc.languageId;
+    const max = vscode.workspace.getConfiguration('glazecode').get('maxContextChars', 24000);
+    const sel = editor.selection;
+    if (!sel.isEmpty) {
+      return {
+        label: `${path.basename(doc.fileName)}:${sel.start.line + 1}-${sel.end.line + 1}`,
+        text: `Selected code from ${name} (lines ${sel.start.line + 1}-${sel.end.line + 1}, ${doc.languageId}):\n\`\`\`${fence}\n${doc.getText(sel).slice(0, max)}\n\`\`\``,
+      };
+    }
+    const full = doc.getText();
+    const truncated = full.length > max;
+    return {
+      label: path.basename(doc.fileName),
+      text: `Current file ${name} (${doc.languageId})${truncated ? `, first ${max} characters` : ''}:\n\`\`\`${fence}\n${full.slice(0, max)}\n\`\`\``,
+    };
+  }
+
+  pushContext() {
+    const ed = this.editorContext();
+    this.post({
+      type: 'context',
+      editor: ed && ed.label,
+      includeEditor: this.includeEditor,
+      attachments: this.attachments.map((a) => a.label),
+    });
+  }
+
+  async onMessage(m) {
+    switch (m.type) {
+      case 'ready':
+        this.pushModel();
+        this.pushContext();
+        this.pushHistory();
+        this.pushRecent();
+        break;
+      case 'chats': return this.showChats();
+      case 'openChat': return this.openChat(m.id);
+      case 'send': return this.send(m.text);
+      case 'stop': if (this.busy) this.busy.abort(); break;
+      case 'continue': return this.resumePlanAfter(() => this.continueAnswer(0));
+      case 'retry': return this.resumePlanAfter(() => this.retry());
+      case 'repair': return this.repairAgain();
+      case 'planContinue': return this.continuePlan();
+      case 'planStop': return this.stopPlan();
+      case 'clear': this.clear(); break;
+      case 'toggleEditor': this.includeEditor = !!m.value; this.pushContext(); break;
+      case 'attach': return this.attach();
+      case 'removeAttachment': this.attachments.splice(m.index, 1); this.pushContext(); break;
+      case 'copy': await vscode.env.clipboard.writeText(m.code); break;
+      case 'insert': return this.insert(m.code);
+      case 'apply': return inlineEdit.applyToActiveFile(m.code);
+      case 'configure': return vscode.commands.executeCommand(providers.config().chatModel ? 'glazecode.configureModel' : 'glazecode.setupAI');
+      case 'file': return this.fileAction(m);
+      case 'undoAll': return this.undoAll(m.runId);
+      case 'preview': return this.openPreview(m.runId);
+      case 'openFolder': return m.root && vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(m.root), { forceNewWindow: false });
+      case 'reveal': return m.root && vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(m.root));
+      case 'setKey':
+        if (await vscode.commands.executeCommand('glazecode.setApiKey')) this.post({ type: 'notice', text: 'API key saved. Send your message again.' });
+        break;
+      case 'openLog': return vscode.commands.executeCommand('glazecode.openLog');
+    }
+  }
+
+  root() {
+    const ws = vscode.workspace.workspaceFolders;
+    if (ws && ws.length) return ws[0].uri.fsPath;
+    if (this.projectRoot) return this.projectRoot;
+    // After a restart: a file open from a Glazecode project means we're working in that project.
+    if (this.noInfer) return null;
+    const cands = [...vscode.window.visibleTextEditors.map((e) => e.document.uri), ...this.attachments.map((a) => a.uri)]
+      .filter((u) => u.scheme === 'file').map((u) => u.fsPath);
+    for (const fp of cands) {
+      const rel = path.relative(PROJECTS, fp);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && rel.includes(path.sep)) {
+        const dir = path.join(PROJECTS, rel.split(path.sep)[0]);
+        if (fsp.existsSync(dir)) { this.projectRoot = dir; return dir; }
+      }
+    }
+    return null;
+  }
+
+  /** Project folder for chat-made files: the open folder, else a new one in Documents\Glazecode Projects. */
+  ensureRoot(prompt) {
+    const r = this.root();
+    if (r) return r;
+    const base = path.join(os.homedir(), 'Documents', 'Glazecode Projects');
+    const slug = files.slugFromPrompt(prompt);
+    let dir = path.join(base, slug);
+    for (let i = 2; fsp.existsSync(dir); i++) dir = path.join(base, `${slug}-${i}`);
+    fsp.mkdirSync(dir, { recursive: true });
+    this.projectRoot = dir;
+    this.post({ type: 'project', root: dir });
+    return dir;
+  }
+
+  canRun() {
+    return vscode.workspace.isTrusted && vscode.workspace.getConfiguration('glazecode').get('agent.autoRun', true) && !!devserver.npmAvailable();
+  }
+
+  async autoPreview(run, rel, opts = {}) {
+    if (!run.root || !vscode.workspace.getConfiguration('glazecode').get('agent.autoPreview', true)) return;
+    const npmProject = devserver.hasDevScript(run.root) || /```\w*[ \t:]+package\.json/.test(run.text);
+    if (npmProject) {
+      if (!opts.final || !devserver.hasDevScript(run.root) || !this.canRun()) return;
+      const changedPkg = [...run.files.keys()].includes('package.json');
+      this.post({ type: 'devStatus', runId: run.id, text: changedPkg || !fsp.existsSync(path.join(run.root, 'node_modules')) ? 'installing packages (npm install)…' : 'starting dev server…' });
+      try {
+        const url = await devserver.ensure(run.root, { install: changedPkg });
+        this.post({ type: 'devStatus', runId: run.id, text: `running at ${url}`, ok: true });
+        await preview.showUrl(url, this.context, run.root);
+      } catch (e) {
+        run.devError = e.message;
+        this.post({ type: 'devStatus', runId: run.id, text: e.message.split('\n')[0], error: true });
+      }
+      return;
+    }
+    const html = rel || (fsp.existsSync(path.join(run.root, 'index.html')) ? 'index.html' : null);
+    if (!html) return;
+    if (preview.isShowing() && !preview.isDev() && preview.servedRoot() === run.root) return preview.refresh();
+    await preview.show(vscode.Uri.file(files.safeJoin(run.root, html)), this.context, run.root);
+  }
+
+  openPreview(runId) {
+    const run = this.runs.get(runId) || { root: this.root(), files: new Map(), text: '', id: runId };
+    if (!run.root) return;
+    return this.autoPreview(run, null, { final: true });
+  }
+
+  /** Persist the chat (and a still-streaming partial answer) so it survives a closed window. */
+  save(partial) {
+    let msgs = this.messages.slice(-60);
+    if (partial) msgs = [...msgs, { role: 'assistant', content: partial, interrupted: true }];
+    while (msgs.length > 2 && JSON.stringify(msgs).length > 2e6) msgs = msgs.slice(2);
+    this.context.globalState.update(SAVE_KEY, { id: this.chatId, messages: msgs, projectRoot: this.projectRoot, plan: this.plan });
+    // History copy: right away, except while a reply streams in (then at most every few seconds).
+    clearTimeout(this.histTimer);
+    const snap = { id: this.chatId, messages: msgs, projectRoot: this.projectRoot, plan: this.plan };
+    const put = () => chats.put(this.context.globalState, snap).then(() => this.pushRecent());
+    if (partial) this.histTimer = setTimeout(put, 1500); else put();
+  }
+
+  async fileAction({ act, runId, path: rel }) {
+    const run = this.runs.get(runId);
+    const root = (run && run.root) || this.root();
+    if (!root || !rel) return;
+    const full = files.safeJoin(root, rel);
+    if (act === 'open') return vscode.window.showTextDocument(vscode.Uri.file(full), { preview: false });
+    if (act === 'diff') return agent.showDiff(full, rel);
+    if (act === 'keep') { agent.keep(full); this.post({ type: 'fileState', runId, path: rel, status: 'kept' }); return; }
+    if (act === 'undo' && await agent.undo(full)) { this.post({ type: 'fileState', runId, path: rel, status: 'undone' }); preview.refresh(); }
+  }
+
+  async undoAll(runId) {
+    const run = this.runs.get(runId);
+    if (!run) return;
+    for (const st of run.files.values()) {
+      if (await agent.undo(st.full)) this.post({ type: 'fileState', runId, path: st.rel, status: 'undone' });
+    }
+    preview.refresh();
+  }
+
+  async attach() {
+    const files = await vscode.workspace.findFiles('**/*', '{**/node_modules/**,**/.git/**,**/dist/**,**/out/**}', 3000);
+    const pick = await vscode.window.showQuickPick(
+      files.map((u) => ({ label: path.basename(u.fsPath), description: vscode.workspace.asRelativePath(u, false), uri: u })),
+      { canPickMany: true, title: 'Attach files to the chat', matchOnDescription: true },
+    );
+    if (!pick) return;
+    for (const p of pick) if (!this.attachments.some((a) => a.uri.toString() === p.uri.toString())) this.attachments.push({ label: p.label, uri: p.uri });
+    this.pushContext();
+  }
+
+  async insert(code) {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) { vscode.window.showWarningMessage('Open a file to insert the code into.'); return; }
+    await editor.edit((b) => b.replace(editor.selection, code));
+  }
+
+  async send(text, opts = {}) {
+    if (this.busy || !text.trim()) return;
+    const c = providers.config();
+    if (!c.chatModel) { this.post({ type: 'error', message: 'No model connected yet.', configure: true }); return; }
+    if (/\b(react|vite|vue|svelte|next\.?js)\b/i.test(text) && !devserver.npmAvailable() && !this.toldNoNode) {
+      this.toldNoNode = true;
+      this.post({ type: 'notice', text: 'Node.js isn\'t installed, so React will run from a CDN without a build step. Install Node.js LTS from nodejs.org and restart Glazecode to get real Vite projects.' });
+    }
+
+    const max = vscode.workspace.getConfiguration('glazecode').get('maxContextChars', 24000);
+    const parts = [];
+    const labels = [];
+    const ed = this.includeEditor && this.editorContext();
+    if (ed) { parts.push(ed.text); labels.push(ed.label); }
+    for (const a of this.attachments) {
+      try {
+        const bytes = await vscode.workspace.fs.readFile(a.uri);
+        const body = Buffer.from(bytes).toString('utf8').slice(0, max);
+        parts.push(`File ${vscode.workspace.asRelativePath(a.uri, false)}:\n\`\`\`\n${body}\n\`\`\``);
+        labels.push(a.label);
+      } catch { /* unreadable file: skip */ }
+    }
+    this.contextFiles = [...(ed && vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.scheme === 'file' ? [vscode.window.activeTextEditor.document.uri.fsPath] : []), ...this.attachments.map((a) => a.uri.fsPath)];
+    this.attachments = [];
+    const content = parts.length ? `<context>\n${parts.join('\n\n')}\n</context>\n\n${text}` : text;
+    // A message that never got an answer is replaced, so user/assistant turns keep alternating.
+    if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
+    this.messages.push({ role: 'user', content, display: text, contextLabels: labels });
+    this.post({ type: 'user', text, contextLabels: labels });
+    this.pushContext();
+    this.save();
+    this.repairAttempt = 0;
+    this.netRetries = 0;
+    this.verifyToken++;
+    if (this.plan && this.plan.state !== 'done') this.stopPlan(); // a new request replaces an unfinished plan
+    const root = this.root();
+    const mode = vscode.workspace.getConfiguration('glazecode').get('agent.stepByStep', 'auto');
+    if (planner.needsPlan(text, { mode, projectFiles: root ? files.listProject(root, 20).length : 0 })) {
+      await this.makePlan(text);
+      return this.advancePlan();
+    }
+    this.plan = null;
+    await this.answer(0);
+  }
+
+  // ---------- step-by-step mode ----------
+
+  /** Ask the model for a short plan, then build it one step at a time. */
+  async makePlan(goal) {
+    this.plan = { goal, steps: [], index: -1, state: 'planning' };
+    this.post({ type: 'planStart' });
+    const ctl = new AbortController();
+    this.busy = ctl;
+    let text = '';
+    let failed = null;
+    const env = this.canRun()
+      ? 'The project will use Vite + React with npm (Glazecode runs npm install and the dev server itself).'
+      : 'npm is not available: plain HTML/CSS/JS files that open directly in a browser (React from a CDN only if asked).';
+    try {
+      for await (const d of providers.streamChat({
+        system: `${planner.PLANNER_PROMPT}\n${env}`,
+        messages: [{ role: 'user', content: goal }],
+        purpose: 'plan',
+        signal: ctl.signal,
+      })) {
+        text += d;
+        this.post({ type: 'planDelta', text: stripThink(text) });
+      }
+    } catch (e) { failed = e; }
+    this.busy = null;
+    const steps = planner.parsePlan(stripThink(text));
+    if (failed && failed.name === 'AbortError') {
+      this.plan = null;
+      this.lastOutcome = 'stopped';
+      this.post({ type: 'planCancel' });
+      this.save();
+      return;
+    }
+    if (steps.length < 2) {
+      this.plan = null;
+      this.post({ type: 'planCancel', note: failed ? `Couldn't make a plan (${failed.message.split('\n')[0]}), building it in one go.` : 'Small enough to build in one go.' });
+      return this.answer(0);
+    }
+    this.plan = { goal, steps: steps.map((t) => ({ text: t, status: 'todo' })), index: 0, state: 'running' };
+    this.messages.push({ role: 'assistant', content: `Plan:\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`, kind: 'plan' });
+    this.save();
+    this.postPlan();
+    await this.runStep(0);
+  }
+
+  async runStep(i) {
+    const p = this.plan;
+    const texts = p.steps.map((s) => s.text);
+    p.index = i;
+    p.state = 'running';
+    p.steps[i].status = 'active';
+    this.postPlan();
+    const display = planner.stepLabel(texts, i);
+    if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
+    this.messages.push({ role: 'user', content: planner.stepPrompt(p.goal, texts, i), display, kind: 'step' });
+    this.post({ type: 'user', text: display, kind: 'step' });
+    this.save();
+    this.repairAttempt = 0;
+    this.netRetries = 0;
+    this.verifyToken++;
+    await this.answer(0);
+  }
+
+  /** After a step's answer: mark it done and start the next, or pause the plan if the step didn't finish. */
+  async advancePlan() {
+    while (this.plan && this.plan.state === 'running' && !this.busy) {
+      const p = this.plan;
+      const step = p.steps[p.index];
+      if (!step) return;
+      if (this.lastOutcome !== 'ok') {
+        p.state = 'paused';
+        step.status = 'paused';
+        this.postPlan();
+        this.save();
+        return;
+      }
+      step.status = 'done';
+      if (p.index + 1 >= p.steps.length) {
+        p.state = 'done';
+        this.postPlan();
+        this.save();
+        return;
+      }
+      await this.runStep(p.index + 1);
+    }
+  }
+
+  /** Continue / Try again on a paused step also picks the plan back up. */
+  async resumePlanAfter(fn) {
+    if (this.busy) return;
+    if (this.plan && this.plan.state === 'paused') this.plan.state = 'running';
+    await fn();
+    return this.advancePlan();
+  }
+
+  /** "Continue plan": finish the current step (continue / redo it), then go on. */
+  async continuePlan() {
+    const p = this.plan;
+    if (this.busy || !p || p.state === 'done' || !p.steps.length) return;
+    p.state = 'running';
+    const last = this.messages[this.messages.length - 1];
+    if (last && last.role === 'assistant' && last.interrupted) await this.continueAnswer(0);
+    else if (last && last.role === 'user') await this.retry();
+    else if (p.steps[p.index].status !== 'done' && last && last.kind === 'plan') await this.runStep(p.index);
+    else this.lastOutcome = 'ok';
+    return this.advancePlan();
+  }
+
+  stopPlan() {
+    if (!this.plan) return;
+    if (this.plan.state !== 'done') {
+      this.plan.state = 'stopped';
+      for (const s of this.plan.steps) if (s.status === 'active' || s.status === 'paused') s.status = 'todo';
+    }
+    this.postPlan();
+    this.save();
+  }
+
+  /** Continue an answer that was cut off (token limit, network drop, Stop, closed window). */
+  async continueAnswer(round) {
+    if (this.busy) return;
+    this.netRetries = 0;
+    const last = this.messages[this.messages.length - 1];
+    if (!last || last.role !== 'assistant') return this.retry();
+    last.interrupted = false;
+    this.messages.push({ role: 'user', content: CONTINUE_PROMPT, display: 'continue', kind: 'continue' });
+    this.post({ type: 'user', text: 'continue', kind: 'continue' });
+    this.save();
+    await this.answer(round);
+  }
+
+  /** Ask again for the last message, from scratch. Files already written stay and get rewritten. */
+  async retry() {
+    if (this.busy) return;
+    this.netRetries = 0;
+    while (this.messages.length && this.messages[this.messages.length - 1].role === 'assistant') this.messages.pop();
+    if (!this.messages.length) return;
+    this.post({ type: 'user', text: 'try again', kind: 'continue' });
+    await this.answer(0);
+  }
+
+  async answer(round) {
+    const c = providers.config();
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    const ctl = new AbortController();
+    this.busy = ctl;
+    this.lastOutcome = 'running';
+    let reply = '';
+    let requestId;
+    let finish = null;
+    let failed = null;
+    let lastSave = Date.now();
+    const started = Date.now();
+    const runId = ++this.runSeq;
+    const run = new agent.AgentRun({
+      getRoot: async () => this.ensureRoot(this.lastUserText()),
+      peekRoot: () => this.root(),
+      hints: this.hintFiles(),
+      post: (msg) => {
+        this.post({ ...msg, runId });
+        if (msg.type === 'fileDone' && /\.html?$/i.test(msg.path)) this.autoPreview(run, msg.path);
+      },
+    });
+    run.id = runId;
+    this.runs.set(runId, run);
+    const projectRoot = this.root();
+    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000)) : null;
+    const projectInfo = snap
+      ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}`
+      : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
+    this.post({ type: 'start', runId });
+    try {
+      for await (const d of providers.streamChat({
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${files.fileRules(this.canRun())}\n\n${projectInfo}`,
+        messages: this.messages.map(({ role, content: c2 }) => ({ role, content: c2 })),
+        purpose: 'chat',
+        signal: ctl.signal,
+        onRequest: (e) => { requestId = e.id; },
+        onFinish: (r) => { finish = r; },
+      })) {
+        reply += d;
+        this.post({ type: 'delta', text: d });
+        run.update(reply);
+        if (Date.now() - lastSave > 2000) { lastSave = Date.now(); this.save(reply); }
+      }
+    } catch (e) { failed = e; }
+    this.busy = null;
+
+    reply = stripThink(reply);
+    const stopped = !!failed && failed.name === 'AbortError';
+    // Server down or overloaded before anything arrived: wait and try again (10s, 30s, 60s).
+    if (failed && !stopped && !reply && failed.retryable && this.netRetries < 3) {
+      const wait = [10, 30, 60][this.netRetries++];
+      const why = failed.status ? `The server answered HTTP ${failed.status}` : 'The server could not be reached';
+      this.post({ type: 'retrying', text: `${why}. Trying again in ${wait}s (${this.netRetries}/3)… Press Stop to cancel.`, detail: failed.message });
+      const pause = new AbortController();
+      this.busy = pause;
+      await new Promise((r) => { const t = setTimeout(r, wait * 1000); pause.signal.addEventListener('abort', () => { clearTimeout(t); r(); }); });
+      this.busy = null;
+      if (pause.signal.aborted) { this.lastOutcome = 'stopped'; this.post({ type: 'error', message: `Stopped retrying.\n\n${failed.message}`, retry: true }); return; }
+      return this.answer(round);
+    }
+    if (reply) this.netRetries = 0;
+    const dropped = !!failed && !stopped && !!reply && !providers.isAuthError(failed) && !(failed instanceof providers.NotConfiguredError);
+    const cut = (!failed && finish === 'length') || dropped;
+    const autoGo = cut && round < 3 && cfg.get('agent.autoContinue', true);
+    const interrupted = !!reply && (!!failed || cut);
+    const changed = reply ? await run.finish(reply).catch(() => []) : [];
+    if (reply) this.messages.push({ role: 'assistant', content: reply, interrupted });
+    this.save();
+    this.post({ type: 'done', requestId, ms: Date.now() - started, model: c.chatModel, stopped, interrupted: interrupted && !autoGo, reason: dropped ? 'connection lost' : cut ? 'token limit' : stopped ? 'stopped' : failed ? 'connection lost' : '' });
+    if (changed.length) this.post({ type: 'agentDone', runId, files: changed, root: run.root, inWorkspace: !!(vscode.workspace.workspaceFolders || []).length });
+
+    if (failed && !stopped && !(dropped && autoGo)) {
+      this.lastOutcome = 'failed';
+      if (providers.isAuthError(failed)) this.post({ type: 'error', message: `Your server rejected the request (HTTP ${failed.status}): it needs a valid API key.\n\n${failed.message}`, setKey: true });
+      else this.post({ type: 'error', message: failed.message, configure: failed instanceof providers.NotConfiguredError, retry: !reply && !(failed instanceof providers.NotConfiguredError) });
+      return;
+    }
+    if (autoGo) {
+      this.post({ type: 'notice', text: dropped ? `The connection to the model dropped (${failed.message.split('\n')[0]}), continuing where it stopped…` : 'The answer hit the model\'s token limit, continuing where it stopped…' });
+      return this.continueAnswer(round + 1);
+    }
+    this.lastOutcome = stopped ? 'stopped' : interrupted ? 'cut' : 'ok';
+    if (stopped || !run.root) return;
+    await this.autoPreview(run, null, { final: true });
+    // In the middle of a plan, later steps still add missing pieces: check for errors after the last step.
+    const midPlan = this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1;
+    if ((changed.length || this.repairAttempt) && !midPlan) await this.verify(run);
+  }
+
+  hintFiles() {
+    const root = this.root();
+    if (!root) return [];
+    return this.contextFiles.filter((fp) => !path.relative(root, fp).startsWith('..') && fsp.existsSync(fp)).map((fp) => ({
+      rel: path.relative(root, fp).replace(/\\/g, '/'),
+      lines: fsp.readFileSync(fp, 'utf8').split('\n').length,
+    }));
+  }
+
+  /** Run the project and collect errors: editor diagnostics, dev server output, errors in the page. */
+  async collectErrors(run) {
+    const root = run.root;
+    const since = Date.now();
+    let load = null;
+    if (preview.isShowing() && preview.servedRoot() === root) {
+      preview.clearErrors();
+      await preview.reload();
+      load = await preview.waitLoaded(20000);
+      await sleep(1200);
+    } else {
+      await sleep(1500);
+    }
+    const errs = [];
+    if (run.devError) errs.push(`npm / dev server: ${run.devError}`);
+    const uris = [...run.files.values()].map((s) => s.uri);
+    for (const fp of files.listProject(root, 150)) if (/\.(jsx?|tsx?|mjs|css|json|html?)$/i.test(fp)) uris.push(vscode.Uri.file(path.join(root, fp)));
+    const seen = new Set();
+    for (const uri of uris) {
+      if (seen.has(uri.fsPath)) continue;
+      seen.add(uri.fsPath);
+      for (const dg of vscode.languages.getDiagnostics(uri)) {
+        if (dg.severity !== vscode.DiagnosticSeverity.Error) continue;
+        const code = Number(dg.code && typeof dg.code === 'object' ? dg.code.value : dg.code);
+        if ((dg.source === 'ts' || dg.source === 'js') && code >= 2000) continue; // only syntax errors, not type checks
+        errs.push(`${path.relative(root, uri.fsPath).replace(/\\/g, '/')}:${dg.range.start.line + 1}:${dg.range.start.character + 1} ${dg.message}`);
+      }
+    }
+    errs.push(...preview.takeErrors().map((e) => `Browser console: ${e}`));
+    errs.push(...devserver.errorsSince(root, since).map((e) => `Dev server: ${e}`));
+    if (!errs.length && load === 'empty' && files.listProject(root, 150).some((x) => /\.(jsx|tsx|vue|svelte)$/.test(x))) {
+      errs.push('The page loads but shows nothing (blank page): the app probably crashes or never renders.');
+    }
+    return [...new Set(errs)].slice(0, 12).map((e) => (e.length > 1500 ? e.slice(0, 1500) + '…' : e));
+  }
+
+  /** After the AI finishes: check the project, and if something is broken let the AI fix it (up to 3 times). */
+  async verify(run) {
+    if (!vscode.workspace.getConfiguration('glazecode').get('agent.autoRepair', true)) return;
+    const token = ++this.verifyToken;
+    const status = (text, extra = {}) => this.post({ type: 'devStatus', runId: run.id, key: 'check', text, ...extra });
+    status('checking for errors…');
+    const errs = await this.collectErrors(run);
+    if (token !== this.verifyToken) return; // the user moved on
+    if (!errs.length) {
+      status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : 'checked: no errors found', { ok: true });
+      this.repairAttempt = 0;
+      return;
+    }
+    if (this.repairAttempt >= MAX_REPAIRS) {
+      status(`still ${errs.length} error${errs.length === 1 ? '' : 's'} after ${MAX_REPAIRS} repair attempts`, { error: true });
+      this.post({ type: 'repairFailed', runId: run.id, errors: errs });
+      this.repairAttempt = 0;
+      return;
+    }
+    this.repairAttempt++;
+    status(`found ${errs.length} error${errs.length === 1 ? '' : 's'}, repairing…`, { error: true });
+    await this.repairWith(run.root, errs);
+  }
+
+  async repairWith(root, errs) {
+    const n = this.repairAttempt;
+    const display = `auto-repair ${n}/${MAX_REPAIRS} · ${errs.length} error${errs.length === 1 ? '' : 's'}`;
+    const content = `Glazecode ran the project and found these errors:\n\n${errs.map((e) => `- ${e}`).join('\n')}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to package.json.`;
+    if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
+    this.messages.push({ role: 'user', content, display, kind: 'repair', errors: errs });
+    this.post({ type: 'user', text: display, kind: 'repair', errors: errs });
+    this.save();
+    await this.answer(0);
+  }
+
+  async repairAgain() {
+    if (this.busy) return;
+    const run = this.runs.get(this.runSeq) || { id: this.runSeq, root: this.root(), files: new Map(), text: '' };
+    if (!run.root) return;
+    this.repairAttempt = 0;
+    await this.verify(run);
+  }
+
+  lastUserText() {
+    for (let i = this.messages.length - 1; i >= 0; i--) if (this.messages[i].role === 'user' && !this.messages[i].kind) return this.messages[i].display || this.messages[i].content;
+    return 'my project';
+  }
+
+  html(webview, media) {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
+    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
+    return `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:; font-src ${webview.cspSource};">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${css}">
+</head><body>
+<div id="app"></div>
+<script nonce="${nonce}" src="${js}"></script>
+</body></html>`;
+  }
+}
+
+module.exports = { ChatViewProvider };

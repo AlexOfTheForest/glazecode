@@ -1,0 +1,265 @@
+// Glazecode's own settings page: the glazecode.* settings grouped and explained, with toggles and sliders.
+// Everything is written to the normal VS Code settings (settings.json), so nothing is hidden.
+const vscode = require('vscode');
+const crypto = require('crypto');
+const providers = require('./providers');
+const chats = require('./chats');
+const localai = require('./localai');
+
+let panel;
+let pendingSection = null;
+let setupAbort = null; // AbortController of a running download
+
+// Settings the page may change, and the type each must have. Anything else is refused.
+const KEYS = {
+  apiType: ['openai', 'anthropic'],
+  baseUrl: 'string',
+  chatModel: 'string',
+  temperature: 'number',
+  maxTokens: 'number',
+  maxContextChars: 'number',
+  systemPrompt: 'string',
+  'agent.stepByStep': ['auto', 'always', 'off'],
+  'agent.autoPreview': 'boolean',
+  'agent.autoRun': 'boolean',
+  'agent.autoContinue': 'boolean',
+  'agent.autoRepair': 'boolean',
+  'autocomplete.enabled': 'boolean',
+  'autocomplete.mode': ['fim', 'chat'],
+  'autocomplete.model': 'string',
+  'autocomplete.debounceMs': 'number',
+  'log.saveToDisk': 'boolean',
+  'log.includeAutocomplete': 'boolean',
+  'home.showOnStartup': 'boolean',
+  'update.checkAutomatically': 'boolean',
+};
+
+function valid(key, value) {
+  const t = KEYS[key];
+  if (!t) return false;
+  if (Array.isArray(t)) return t.includes(value);
+  if (t === 'number') return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === t;
+}
+
+function show(context, section) {
+  if (panel) { panel.reveal(); if (section) panel.webview.postMessage({ type: 'goto', id: section }); return; }
+  pendingSection = section || null;
+  const media = vscode.Uri.joinPath(context.extensionUri, 'media');
+  panel = vscode.window.createWebviewPanel('glazecode.settings', 'Glazecode Settings', vscode.ViewColumn.One, {
+    enableScripts: true,
+    localResourceRoots: [media],
+    retainContextWhenHidden: true,
+  });
+  panel.iconPath = vscode.Uri.joinPath(media, 'tab-icon.svg');
+  panel.webview.html = html(panel.webview, media);
+  panel.webview.onDidReceiveMessage(async (m) => {
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    switch (m.type) {
+      case 'ready':
+        await pushState(context);
+        if (pendingSection) { panel.webview.postMessage({ type: 'goto', id: pendingSection }); pendingSection = null; }
+        return;
+      case 'scan': return scan();
+      case 'localSetup': return localSetup(context, String(m.model || ''));
+      case 'localCancel': if (setupAbort) setupAbort.abort(); return;
+      case 'cloudConnect': return cloudConnect(context, String(m.id || ''));
+      case 'support': {
+        const l = supportLinks().find((x) => x.id === m.id);
+        if (l) vscode.env.openExternal(vscode.Uri.parse(l.url));
+        return;
+      }
+      case 'cloudKeyPage': {
+        const p = localai.CLOUD.find((x) => x.id === m.id);
+        if (p) vscode.env.openExternal(vscode.Uri.parse(p.keyUrl));
+        return;
+      }
+      case 'set':
+        if (!valid(m.key, m.value)) return;
+        await cfg.update(m.key, m.value, vscode.ConfigurationTarget.Global);
+        return;
+      case 'reset':
+        if (!KEYS[m.key]) return;
+        await cfg.update(m.key, undefined, vscode.ConfigurationTarget.Global);
+        return;
+      case 'test': return test();
+      case 'command': {
+        const allowed = ['glazecode.configureModel', 'glazecode.setApiKey', 'glazecode.openLog', 'glazecode.openLogFile', 'glazecode.checkForUpdates', 'glazecode.chatHistory', 'workbench.action.openSettingsJson', 'workbench.action.selectTheme', 'workbench.action.openSettings', 'workbench.action.showCommands', 'workbench.profiles.actions.manageProfiles', 'workbench.view.extensions', 'workbench.action.openGlobalKeybindings', 'workbench.action.openSnippets', 'workbench.action.tasks.runTask', 'workbench.action.selectIconTheme'];
+        if (allowed.includes(m.command)) return vscode.commands.executeCommand(m.command, ...(m.args || []));
+        return;
+      }
+      case 'clearChats': {
+        const n = chats.list(context.globalState).length;
+        const ok = await vscode.window.showWarningMessage(`Delete all ${n} saved chats? This can't be undone.`, { modal: true }, 'Delete chats');
+        if (ok) { await context.globalState.update(chats.KEY, []); pushState(context); }
+        return;
+      }
+    }
+  });
+  const sub = vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('glazecode') && pushState(context));
+  panel.onDidDispose(() => { sub.dispose(); panel = undefined; if (setupAbort) setupAbort.abort(); });
+}
+
+async function pushState(context) {
+  if (!panel) return;
+  const cfg = vscode.workspace.getConfiguration('glazecode');
+  const values = {};
+  for (const k of Object.keys(KEYS)) values[k] = cfg.get(k);
+  const c = providers.config();
+  let hasKey = false;
+  try { hasKey = !!(await providers.getApiKey(c.baseUrl)); } catch { /* no secret storage */ }
+  panel.webview.postMessage({
+    type: 'state',
+    values,
+    hasKey,
+    chats: chats.list(context.globalState).length,
+    version: context.extension.packageJSON.version,
+    support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),
+    cloud: localai.CLOUD.map(({ prefer, ...p }) => p),
+    catalog: localai.CATALOG,
+  });
+}
+
+async function test() {
+  const c = providers.config();
+  const t0 = Date.now();
+  try {
+    const models = await providers.listModels(c.apiType, c.baseUrl);
+    const n = Array.isArray(models) ? models.length : 0;
+    const has = c.chatModel && Array.isArray(models) && models.some((x) => (x.id || x) === c.chatModel);
+    panel && panel.webview.postMessage({ type: 'test', ok: true, text: `Connected in ${Date.now() - t0} ms · ${n} model${n === 1 ? '' : 's'}${c.chatModel ? (has ? ` · ${c.chatModel} is available` : ` · ${c.chatModel} not in the list`) : ''}` });
+  } catch (e) {
+    panel && panel.webview.postMessage({ type: 'test', ok: false, text: String(e.message || e).split('\n')[0] });
+  }
+}
+
+// ---------- AI setup: run a model on this PC, or connect a cloud one ----------
+
+const post = (m) => panel && panel.webview.postMessage(m);
+
+async function scan() {
+  try {
+    const [hw, ollama] = await Promise.all([localai.detect(), localai.status()]);
+    const plan = localai.recommend(hw);
+    post({ type: 'scan', hw, plan, ollama, current: providers.config() });
+  } catch (e) {
+    post({ type: 'scan', error: String(e.message || e) });
+  }
+}
+
+/** Extra headers belong to the old server (e.g. a Cloudflare Access token): never send them to the new one. */
+async function dropExtraHeaders(cfg) {
+  const h = cfg.get('extraHeaders');
+  if (h && Object.keys(h).length) await cfg.update('extraHeaders', undefined, vscode.ConfigurationTarget.Global);
+}
+
+const gb = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + ' GB';
+
+async function localSetup(context, modelId) {
+  const model = localai.CATALOG.find((m) => m.id === modelId);
+  if (!model || setupAbort) return;
+  let ollama = await localai.status();
+  const needInstall = !ollama.running && !ollama.exe;
+  const have = ollama.models.some((m) => m.id === model.id || m.id === model.id + ':latest');
+  const steps = [];
+  if (needInstall) steps.push('download the official Ollama app from ollama.com (about 1 GB), check that it is signed by Ollama, and install it for your Windows user');
+  if (!have) steps.push(`download ${model.name} (${gb(model.download)})`);
+  steps.push('point Glazecode at it (your current model settings are replaced)');
+  const ok = await vscode.window.showInformationMessage(
+    `Set up ${model.name} on this PC?`,
+    { modal: true, detail: 'Glazecode will:\n• ' + steps.join('\n• ') + '\n\nThe model then runs only on this PC. Nothing you write is sent anywhere.' },
+    'Download & connect');
+  if (ok !== 'Download & connect') return post({ type: 'setupDone', ok: false, cancelled: true });
+
+  setupAbort = new AbortController();
+  const signal = setupAbort.signal;
+  let lastStage = '';
+  let lastPost = 0;
+  const progress = (p) => { // at most ~8 updates a second, but every new step right away
+    const now = Date.now();
+    if (p.stage === lastStage && now - lastPost < 120) return;
+    lastStage = p.stage;
+    lastPost = now;
+    post({ type: 'progress', ...p });
+  };
+  try {
+    if (needInstall) await localai.install(progress, signal);
+    else if (!ollama.running) {
+      progress({ stage: 'start' });
+      if (!(await localai.start())) throw new Error('Ollama is installed but did not start. Open "Ollama" from the Start menu, then try again.');
+    }
+    if (!have) await localai.pull(model.id, progress, signal);
+    progress({ stage: 'tune' });
+    const plan = localai.recommend(await localai.detect());
+    const name = await localai.tune(model.id, plan.numCtx);
+    progress({ stage: 'connect' });
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    await dropExtraHeaders(cfg);
+    for (const [k, v] of Object.entries(localai.connectSettings(name, plan))) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+    progress({ stage: 'check' });
+    const ids = await providers.listModels('openai', localai.OLLAMA + '/v1', '', {});
+    if (!ids.includes(name)) throw new Error(`Ollama is running but doesn't list ${name}.`);
+    post({ type: 'setupDone', ok: true, model: name, text: `${model.name} runs on this PC and Glazecode is connected to it.` });
+    pushState(context);
+  } catch (e) {
+    const cancelled = signal.aborted;
+    post({ type: 'setupDone', ok: false, cancelled, text: cancelled ? 'Stopped. Already downloaded parts are kept, so the next try continues where it stopped.' : String(e.message || e) });
+  } finally {
+    setupAbort = null;
+  }
+}
+
+async function cloudConnect(context, id) {
+  const p = localai.CLOUD.find((x) => x.id === id);
+  if (!p) return;
+  const key = await vscode.window.showInputBox({
+    title: `Connect ${p.name}`,
+    prompt: `Paste your ${p.name} API key. It is kept in Windows' secure storage and only sent to ${new URL(p.baseUrl).host}.`,
+    password: true,
+    ignoreFocusOut: true,
+    validateInput: (v) => (v.trim().length < 8 ? 'That looks too short for an API key' : undefined),
+  });
+  if (!key) return post({ type: 'cloud', id, ok: false, cancelled: true });
+  post({ type: 'cloud', id, busy: true, text: 'checking the key…' });
+  let ids;
+  try {
+    ids = await providers.listModels(p.apiType, p.baseUrl, key.trim(), {});
+  } catch (e) {
+    return post({ type: 'cloud', id, ok: false, text: providers.isAuthError(e) ? 'The key was refused. Check that you copied all of it.' : String(e.message || e).split('\n')[0] });
+  }
+  if (!ids.length) return post({ type: 'cloud', id, ok: false, text: 'The key works, but this account has no models available.' });
+  const sorted = localai.sortModels(p, ids);
+  const pick = await vscode.window.showQuickPick(sorted.map((m, i) => ({ label: m, description: i === 0 ? 'suggested for code' : '' })), {
+    title: `${p.name}: which model should Glazecode use?`, placeHolder: 'The first one is a good choice for building apps', ignoreFocusOut: true,
+  });
+  if (!pick) return post({ type: 'cloud', id, ok: false, cancelled: true });
+  await providers.storeApiKey(p.baseUrl, key.trim());
+  const cfg = vscode.workspace.getConfiguration('glazecode');
+  const set = { apiType: p.apiType, baseUrl: p.baseUrl, chatModel: pick.label, maxContextChars: 60000, 'autocomplete.mode': 'chat', 'autocomplete.model': '' };
+  await dropExtraHeaders(cfg);
+  for (const [k, v] of Object.entries(set)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+  post({ type: 'cloud', id, ok: true, text: `Connected to ${p.name} · ${pick.label}` });
+  pushState(context);
+}
+
+function supportLinks() {
+  let sup = {};
+  try { sup = require(require('path').join(vscode.env.appRoot, 'product.json')).glazecodeSupport || {}; } catch { /* dev host */ }
+  const icons = require('./brandicons');
+  const out = [];
+  if (sup.githubSponsors) out.push({ id: 'sponsors', name: 'GitHub Sponsors', url: `https://github.com/sponsors/${sup.githubSponsors}`, icon: icons.sponsors });
+  if (sup.kofi) out.push({ id: 'kofi', name: 'Ko-fi', url: `https://ko-fi.com/${sup.kofi}`, icon: icons.kofi });
+  return out;
+}
+
+function html(webview, media) {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'settings.css'));
+  const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'settings.js'));
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:;">
+<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="${css}"><title>Glazecode Settings</title></head>
+<body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
+}
+
+module.exports = { show, _valid: valid };

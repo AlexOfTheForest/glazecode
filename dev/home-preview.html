@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Home preview</title>
+<link rel="stylesheet" href="../ai/media/home.css">
+<style>body { --vscode-editor-background:#1c1b19; --vscode-foreground:#d9d4ca; --vscode-descriptionForeground:#8a847b;
+  --vscode-font-family:'Segoe UI', system-ui, sans-serif; --vscode-editor-font-family:'Cascadia Code', Consolas, monospace; }</style>
+</head><body><div id="app"></div>
+<script src="mock.js"></script>
+<script>
+window.__mockHost = (m) => {
+  if (m.type !== 'ready') return;
+  const s = { type: 'state', model: 'qwen2.5-coder:14b', autocomplete: 'qwen2.5-coder:1.5b', host: 'localhost:11434', requests: 42,
+    showOnStartup: true, version: '0.1.0', base: '1.143.17232', online: null, update: location.hash === '#update' ? { version: '0.2.0' } : null,
+    recent: [
+      { label: 'webshop', path: 'C:\\Users\\dev\\projects\\webshop', uri: 'file:///1' },
+      { label: 'home-lab-api', path: 'C:\\Users\\dev\\code\\home-lab-api', uri: 'file:///2' },
+      { label: 'game-jam-2026', path: 'D:\\games\\game-jam-2026', uri: 'file:///3' },
+      { label: 'dotfiles', path: 'C:\\Users\\dev\\dotfiles', uri: 'file:///4' } ] };
+  __emit(s);
+  setTimeout(() => __emit({ ...s, online: true }), 600);
+};
+</script>
+<script src="../ai/media/home.js"></script>
+</body></html>

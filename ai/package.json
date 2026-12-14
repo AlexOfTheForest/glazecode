@@ -1,0 +1,520 @@
+{
+  "name": "glazecode-ai",
+  "displayName": "Glazecode AI",
+  "description": "Glazecode core: AI chat, inline edit and autocomplete with your OWN models, plus the Glazecode theme and home screen. No account, no telemetry, every request logged.",
+  "version": "0.1.0",
+  "publisher": "glazecode",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "glazecode",
+          "title": "Glazecode AI",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "glazecode": [
+        {
+          "type": "webview",
+          "id": "glazecode.chat",
+          "name": "Chat"
+        }
+      ],
+      "explorer": [
+        {
+          "id": "glazecode.project",
+          "name": "Project",
+          "when": "glazecode.projectOpen",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "glazecode.configureModel",
+        "title": "Connect AI Model…",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.setApiKey",
+        "title": "Set API Key for Current Endpoint…",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.openChat",
+        "title": "Open Chat",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.newChat",
+        "title": "New Chat",
+        "category": "Glazecode",
+        "icon": "$(add)"
+      },
+      {
+        "command": "glazecode.chatHistory",
+        "title": "Chat History",
+        "category": "Glazecode",
+        "icon": "$(history)"
+      },
+      {
+        "command": "glazecode.inlineEdit",
+        "title": "Edit Selection with AI…",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.acceptEdit",
+        "title": "Accept AI Edit",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.rejectEdit",
+        "title": "Reject AI Edit",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.toggleAutocomplete",
+        "title": "Toggle AI Autocomplete",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.openLog",
+        "title": "Show AI Traffic Log",
+        "category": "Glazecode",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "glazecode.openLogFile",
+        "title": "Open AI Traffic Log File (JSONL)",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.menu",
+        "title": "AI Menu",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.home",
+        "title": "Home",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.checkForUpdates",
+        "title": "Check for Updates…",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.installUpdate",
+        "title": "Update and Restart",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.openReleaseNotes",
+        "title": "What's New",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.preview",
+        "title": "Preview HTML",
+        "category": "Glazecode",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "glazecode.refreshPreview",
+        "title": "Refresh Preview",
+        "category": "Glazecode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "glazecode.openPreviewInBrowser",
+        "title": "Open Preview in Browser",
+        "category": "Glazecode",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "glazecode.save",
+        "title": "Save",
+        "category": "Glazecode",
+        "icon": "$(save)"
+      },
+      {
+        "command": "glazecode.saveAll",
+        "title": "Save All",
+        "category": "Glazecode",
+        "icon": "$(save-all)"
+      },
+      {
+        "command": "glazecode.project.refresh",
+        "title": "Refresh",
+        "category": "Glazecode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "glazecode.project.reveal",
+        "title": "Show in File Explorer",
+        "category": "Glazecode",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "glazecode.project.openFolder",
+        "title": "Open as Folder",
+        "category": "Glazecode",
+        "icon": "$(root-folder-opened)"
+      },
+      {
+        "command": "glazecode.openSettings",
+        "title": "Glazecode Settings",
+        "category": "Glazecode",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "glazecode.setupAI",
+        "title": "Set up AI (on this PC or in the cloud)",
+        "category": "Glazecode",
+        "icon": "$(rocket)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "glazecode.newChat",
+          "when": "view == glazecode.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glazecode.chatHistory",
+          "when": "view == glazecode.chat",
+          "group": "navigation@0"
+        },
+        {
+          "command": "glazecode.openLog",
+          "when": "view == glazecode.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "glazecode.project.openFolder",
+          "when": "view == glazecode.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glazecode.project.reveal",
+          "when": "view == glazecode.project",
+          "group": "navigation@2"
+        },
+        {
+          "command": "glazecode.project.refresh",
+          "when": "view == glazecode.project",
+          "group": "navigation@3"
+        },
+        {
+          "command": "glazecode.openSettings",
+          "when": "view == glazecode.chat",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "glazecode.inlineEdit",
+          "when": "editorTextFocus",
+          "group": "1_glazecode@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "glazecode.acceptEdit",
+          "when": "glazecode.pendingEdit"
+        },
+        {
+          "command": "glazecode.rejectEdit",
+          "when": "glazecode.pendingEdit"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "glazecode.save",
+          "when": "activeEditorIsDirty",
+          "group": "navigation@0"
+        },
+        {
+          "command": "glazecode.preview",
+          "when": "resourceLangId == html",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glazecode.refreshPreview",
+          "when": "activeWebviewPanelId == 'glazecode.preview'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glazecode.openPreviewInBrowser",
+          "when": "activeWebviewPanelId == 'glazecode.preview'",
+          "group": "navigation@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "glazecode.preview",
+          "when": "resourceLangId == html",
+          "group": "navigation@99"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "glazecode.openChat",
+        "key": "ctrl+l",
+        "mac": "cmd+l"
+      },
+      {
+        "command": "glazecode.inlineEdit",
+        "key": "ctrl+i",
+        "mac": "cmd+i",
+        "when": "editorTextFocus && !isInDiffEditor"
+      },
+      {
+        "command": "glazecode.acceptEdit",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "glazecode.pendingEdit && isInDiffEditor"
+      },
+      {
+        "command": "glazecode.rejectEdit",
+        "key": "ctrl+backspace",
+        "mac": "cmd+backspace",
+        "when": "glazecode.pendingEdit && isInDiffEditor"
+      },
+      {
+        "command": "glazecode.openSettings",
+        "key": "ctrl+alt+,"
+      }
+    ],
+    "configuration": {
+      "title": "Glazecode AI",
+      "properties": {
+        "glazecode.apiType": {
+          "type": "string",
+          "enum": [
+            "openai",
+            "anthropic"
+          ],
+          "enumDescriptions": [
+            "OpenAI-compatible API: Ollama, LM Studio, llama.cpp, vLLM, LocalAI, OpenRouter, Groq, Together, OpenAI…",
+            "Anthropic Messages API (or a compatible proxy)"
+          ],
+          "default": "openai",
+          "description": "Which API format your endpoint speaks."
+        },
+        "glazecode.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:11434/v1",
+          "description": "Base URL of YOUR model server, e.g. http://localhost:11434/v1 (Ollama) or http://localhost:1234/v1 (LM Studio)."
+        },
+        "glazecode.chatModel": {
+          "type": "string",
+          "default": "",
+          "description": "Model used for chat and inline edits (e.g. qwen2.5-coder:14b)."
+        },
+        "glazecode.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 2
+        },
+        "glazecode.maxTokens": {
+          "type": "number",
+          "default": 4096,
+          "description": "Maximum tokens per response."
+        },
+        "glazecode.maxContextChars": {
+          "type": "number",
+          "default": 24000,
+          "description": "Maximum characters of file content attached to a chat message (protects small local models)."
+        },
+        "glazecode.systemPrompt": {
+          "type": "string",
+          "default": "",
+          "editPresentation": "multilineText",
+          "description": "Override the chat system prompt. Leave empty to use the built-in prompt (visible in the traffic log)."
+        },
+        "glazecode.extraHeaders": {
+          "type": "object",
+          "default": {},
+          "description": "Extra HTTP headers sent to your endpoint (e.g. for a reverse proxy). Logged, but values are redacted."
+        },
+        "glazecode.autocomplete.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ghost-text code completions as you type."
+        },
+        "glazecode.autocomplete.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model for autocomplete. Empty = use the chat model. A small coder model (e.g. qwen2.5-coder:1.5b) is fastest."
+        },
+        "glazecode.autocomplete.mode": {
+          "type": "string",
+          "enum": [
+            "fim",
+            "chat"
+          ],
+          "enumDescriptions": [
+            "Fill-in-the-middle via /completions with a suffix (best with coder models). Falls back to chat automatically.",
+            "Ask the chat endpoint for a completion (works with any model, slower)."
+          ],
+          "default": "fim"
+        },
+        "glazecode.autocomplete.debounceMs": {
+          "type": "number",
+          "default": 350,
+          "description": "Wait this long after typing stops before asking the model."
+        },
+        "glazecode.log.saveToDisk": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also append every request/response to requests.jsonl in the app's storage folder (stays on your PC)."
+        },
+        "glazecode.log.includeAutocomplete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include autocomplete requests in the traffic log."
+        },
+        "glazecode.home.showOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Glazecode home screen when no editors are open at startup."
+        },
+        "glazecode.update.checkAutomatically": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check GitHub Releases for a new Glazecode version at startup and every 6 hours (one small request to api.github.com, shown in the traffic log). Nothing is installed without your click."
+        },
+        "glazecode.agent.autoPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the live preview automatically when the AI writes an HTML page."
+        },
+        "glazecode.agent.autoRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "For npm projects the AI creates (e.g. Vite + React): run `npm install` and `npm run dev` automatically in a visible terminal and preview the dev server. Glazecode never runs other commands."
+        },
+        "glazecode.agent.autoContinue": {
+          "type": "boolean",
+          "default": true,
+          "description": "When an answer hits the model's token limit, ask it to continue where it stopped (up to 3 times)."
+        },
+        "glazecode.agent.autoRepair": {
+          "type": "boolean",
+          "default": true,
+          "description": "After the AI writes files, run the project, collect errors (editor, dev server, browser console) and let the AI fix them, up to 3 times."
+        },
+        "glazecode.agent.stepByStep": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "always",
+            "off"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Plan first for new websites, apps and long requests; answer small requests directly.",
+            "Always plan first, then build step by step.",
+            "Never plan; answer every request in one go."
+          ],
+          "markdownDescription": "**Step-by-step mode.** Big requests are first split into a short plan (2–6 steps), then built one small step at a time with the preview after each step. Short replies are faster and survive slow or flaky model servers.",
+          "order": 1
+        }
+      }
+    },
+    "configurationDefaults": {
+      "chat.commandCenter.enabled": false,
+      "workbench.startupEditor": "none",
+      "window.menuBarVisibility": "compact",
+      "workbench.layoutControl.enabled": false,
+      "workbench.editor.tabSizing": "fit",
+      "workbench.editor.tabActionCloseVisibility": true,
+      "window.density.editorTabHeight": "default",
+      "workbench.colorTheme": "Glazecode Dark"
+    },
+    "walkthroughs": [
+      {
+        "id": "glazecode.start",
+        "title": "Get started with Glazecode",
+        "description": "Connect your own model. No account, no subscription.",
+        "steps": [
+          {
+            "id": "connect",
+            "title": "Connect your model",
+            "description": "Point Glazecode at Ollama, LM Studio, llama.cpp, vLLM or any OpenAI/Anthropic-compatible server you run.\n[Connect AI Model](command:glazecode.configureModel)",
+            "media": {
+              "markdown": "media/walkthrough/connect.md"
+            },
+            "completionEvents": [
+              "onCommand:glazecode.configureModel"
+            ]
+          },
+          {
+            "id": "chat",
+            "title": "Chat with your code (Ctrl+L)",
+            "description": "Ask questions about the open file or selection. Code blocks can be inserted or applied to the file.\n[Open Chat](command:glazecode.openChat)",
+            "media": {
+              "markdown": "media/walkthrough/chat.md"
+            },
+            "completionEvents": [
+              "onCommand:glazecode.openChat"
+            ]
+          },
+          {
+            "id": "edit",
+            "title": "Edit with AI (Ctrl+I)",
+            "description": "Select code, press Ctrl+I, describe the change, review the diff, accept with Ctrl+Enter.",
+            "media": {
+              "markdown": "media/walkthrough/edit.md"
+            }
+          },
+          {
+            "id": "log",
+            "title": "See everything that's sent",
+            "description": "Every byte sent to your model is in the AI Traffic Log. Nothing goes anywhere else.\n[Show Traffic Log](command:glazecode.openLog)",
+            "media": {
+              "markdown": "media/walkthrough/log.md"
+            },
+            "completionEvents": [
+              "onCommand:glazecode.openLog"
+            ]
+          }
+        ]
+      }
+    ],
+    "themes": [
+      {
+        "label": "Glazecode Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/glazecode-dark.json"
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode Glazecode never runs npm or dev servers.",
+      "restrictedConfigurations": [
+        "glazecode.agent.autoRun"
+      ]
+    }
+  }
+}

@@ -1,0 +1,245 @@
+// Self-updater. Checks the project's GitHub Releases, downloads the new installer,
+// verifies it, then closes Glazecode, installs and reopens it.
+//
+// Safety:
+//  - Only ever downloads from the GitHub repo baked into the build (product.json → glazecodeRepo).
+//  - The installer's SHA-256 must match SHA256SUMS.txt published in the same release.
+//  - If the running Glazecode.exe is code-signed, the new installer must be signed by the same publisher.
+//  - Every request appears in the Glazecode traffic log. Turn checks off with glazecode.update.checkAutomatically.
+const vscode = require('vscode');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, execFile } = require('child_process');
+const log = require('./log');
+
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const changed = new vscode.EventEmitter();
+let info = null; // { version, repo, appDir }
+let available = null; // { version, notesUrl, setup: {name, url, size}, sums: {url} }
+let item;
+let busy = false;
+
+function readAppInfo() {
+  try {
+    const product = JSON.parse(fs.readFileSync(path.join(vscode.env.appRoot, 'product.json'), 'utf8'));
+    if (!product.glazecodeVersion || !product.glazecodeRepo || /YOUR-GITHUB-USER/.test(product.glazecodeRepo)) return null;
+    return { version: product.glazecodeVersion, repo: product.glazecodeRepo, appDir: path.dirname(process.execPath) };
+  } catch { return null; }
+}
+
+/** Installed with our installer (not portable / not a dev run)? Then we can update in place. */
+function canSelfInstall() {
+  return info && process.platform === 'win32' && !process.env.VSCODE_PORTABLE && fs.existsSync(path.join(info.appDir, 'unins000.exe'));
+}
+
+function newer(a, b) {
+  const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
+}
+
+async function getJson(url, purpose) {
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Glazecode-Updater' };
+  const entry = log.start({ purpose, method: 'GET', url, headers });
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+    const j = await res.json();
+    log.finish(entry, { status: res.status, response: `latest release: ${j.tag_name || '?'}` });
+    return j;
+  } catch (e) {
+    log.finish(entry, { error: e.message });
+    throw e;
+  }
+}
+
+async function check(manual = false) {
+  if (!info) {
+    if (manual) vscode.window.showInformationMessage('Updates are only available in released Glazecode builds.');
+    return;
+  }
+  try {
+    const rel = await getJson(`https://api.github.com/repos/${info.repo}/releases/latest`, 'update check');
+    const latest = String(rel.tag_name || '').replace(/^v/, '');
+    const assets = rel.assets || [];
+    const setup = assets.find((a) => /Setup-x64-.*\.exe$/i.test(a.name));
+    const sums = assets.find((a) => a.name === 'SHA256SUMS.txt');
+    if (latest && newer(latest, info.version)) {
+      const isNew = !available || available.version !== latest;
+      available = {
+        version: latest,
+        notesUrl: rel.html_url,
+        setup: setup && { name: setup.name, url: setup.browser_download_url, size: setup.size },
+        sums: sums && { url: sums.browser_download_url },
+      };
+      changed.fire();
+      render();
+      if (isNew || manual) offer();
+    } else {
+      available = null;
+      changed.fire();
+      render();
+      if (manual) vscode.window.showInformationMessage(`Glazecode ${info.version} is the latest version.`);
+    }
+  } catch (e) {
+    if (manual) vscode.window.showWarningMessage(`Couldn't check for updates: ${e.message}`);
+  }
+}
+
+async function offer() {
+  const pick = await vscode.window.showInformationMessage(
+    `Glazecode ${available.version} is available (you have ${info.version}).`,
+    'Update and restart', "What's new", 'Later',
+  );
+  if (pick === 'Update and restart') install();
+  else if (pick === "What's new") openReleaseNotes();
+}
+
+function render() {
+  if (!item) return;
+  if (available) {
+    item.text = `$(arrow-circle-up) Update to ${available.version}`;
+    item.tooltip = `Glazecode ${available.version} is available. Click to download, verify and install it.`;
+    item.show();
+  } else {
+    item.hide();
+  }
+}
+
+function openReleaseNotes() {
+  const url = (available && available.notesUrl) || (info && `https://github.com/${info.repo}/releases`);
+  if (url) vscode.env.openExternal(vscode.Uri.parse(url));
+}
+
+async function download(url, dest, purpose, progress, total, token) {
+  const headers = { 'User-Agent': 'Glazecode-Updater' };
+  const entry = log.start({ purpose, method: 'GET', url, headers });
+  const ctl = new AbortController();
+  const sub = token && token.onCancellationRequested(() => ctl.abort());
+  try {
+    const res = await fetch(url, { headers, signal: ctl.signal, redirect: 'follow' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${path.basename(url)}`);
+    const size = total || Number(res.headers.get('content-length')) || 0;
+    const out = fs.createWriteStream(dest);
+    const reader = res.body.getReader();
+    let got = 0;
+    let lastPct = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.length;
+      if (!out.write(value)) await new Promise((r) => out.once('drain', r));
+      if (progress && size) {
+        const pct = Math.floor((got / size) * 100);
+        if (pct > lastPct) { progress.report({ increment: pct - lastPct, message: `${(got / 1048576).toFixed(0)} of ${(size / 1048576).toFixed(0)} MB` }); lastPct = pct; }
+      }
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+    log.finish(entry, { status: res.status, response: `${got} bytes → ${dest}` });
+  } catch (e) {
+    log.finish(entry, { error: e.name === 'AbortError' ? 'cancelled' : e.message });
+    throw e;
+  } finally {
+    if (sub) sub.dispose();
+  }
+}
+
+function sha256(file) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (d) => h.update(d)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+  });
+}
+
+function signature(file) {
+  return new Promise((resolve) => {
+    const ps = `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; @{ status = [string]$s.Status; subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '' } } | ConvertTo-Json -Compress`;
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 30000 }, (err, stdout) => {
+      try { resolve(JSON.parse(stdout)); } catch { resolve({ status: 'Unknown', subject: '' }); }
+    });
+  });
+}
+
+async function install() {
+  if (busy) return;
+  if (!available) { await check(true); if (!available) return; }
+  if (!canSelfInstall() || !available.setup) { openReleaseNotes(); return; }
+  if (!available.sums) {
+    vscode.window.showErrorMessage('This release has no SHA256SUMS.txt, so it cannot be verified. Download it manually from GitHub.');
+    return;
+  }
+  busy = true;
+  const dir = path.join(os.tmpdir(), 'glazecode-update');
+  fs.mkdirSync(dir, { recursive: true });
+  const setupPath = path.join(dir, available.setup.name);
+  const sumsPath = path.join(dir, 'SHA256SUMS.txt');
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Downloading Glazecode ${available.version}`, cancellable: true },
+      async (progress, token) => {
+        await download(available.sums.url, sumsPath, 'update checksums', null, 0, token);
+        await download(available.setup.url, setupPath, 'update download', progress, available.setup.size, token);
+      },
+    );
+
+    const expected = fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/)
+      .map((l) => l.trim().split(/\s+\*?/))
+      .find(([, name]) => name === available.setup.name);
+    const actual = await sha256(setupPath);
+    if (!expected || expected[0].toLowerCase() !== actual) {
+      fs.rmSync(setupPath, { force: true });
+      throw new Error(`Checksum mismatch for ${available.setup.name}. The download was deleted and nothing was installed.`);
+    }
+
+    const current = await signature(process.execPath);
+    if (current.status === 'Valid') {
+      const next = await signature(setupPath);
+      if (next.status !== 'Valid' || next.subject !== current.subject) {
+        fs.rmSync(setupPath, { force: true });
+        throw new Error('The new installer is not signed by the same publisher as this copy of Glazecode. Nothing was installed.');
+      }
+    }
+
+    const ok = await vscode.window.showInformationMessage(
+      `Glazecode ${available.version} is downloaded and verified (SHA-256 ${actual.slice(0, 12)}…). Glazecode will close, update and reopen. Unsaved work is restored.`,
+      { modal: true },
+      'Restart and update',
+    );
+    if (ok !== 'Restart and update') return;
+    spawn(setupPath, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/UPDATE'], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => vscode.commands.executeCommand('workbench.action.quit'), 800);
+  } catch (e) {
+    if (e.name !== 'AbortError') vscode.window.showErrorMessage(`Update failed: ${e.message}`);
+  } finally {
+    busy = false;
+  }
+}
+
+function init(context) {
+  info = readAppInfo();
+  item = vscode.window.createStatusBarItem('glazecode.update', vscode.StatusBarAlignment.Right, 1001);
+  item.name = 'Glazecode Update';
+  item.command = 'glazecode.installUpdate';
+  item.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
+  item.color = new vscode.ThemeColor('statusBarItem.prominentForeground');
+  context.subscriptions.push(item, changed);
+
+  const auto = () => vscode.workspace.getConfiguration('glazecode').get('update.checkAutomatically', true);
+  if (info) {
+    const first = setTimeout(() => auto() && check(false), 20000);
+    const every = setInterval(() => auto() && check(false), CHECK_EVERY_MS);
+    context.subscriptions.push({ dispose: () => { clearTimeout(first); clearInterval(every); } });
+  }
+}
+
+module.exports = {
+  init, check, install, openReleaseNotes, newer,
+  available: () => available,
+  currentVersion: () => info && info.version,
+  onDidChange: changed.event,
+};

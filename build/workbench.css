@@ -1,0 +1,285 @@
+﻿/* ==== Glazecode workbench polish ====================================================
+   Appended to workbench.desktop.main.css at build time (see build/patch-app.js).
+   Only cosmetic: radii, shadows, spacing. Delete this file's contents to get stock UI. */
+
+/* Floating surfaces: command palette, menus, hovers, suggest, find */
+.monaco-workbench .quick-input-widget {
+  border-radius: 8px !important;
+  overflow: hidden;
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, .6) !important;
+}
+.monaco-workbench .quick-input-widget .monaco-inputbox { border-radius: 4px !important; }
+.monaco-workbench .quick-input-list .monaco-list-row { border-radius: 4px; }
+.monaco-workbench .quick-input-list .monaco-list { padding: 0 6px; }
+
+.monaco-workbench .monaco-menu-container,
+.monaco-workbench .context-view .monaco-menu {
+  border-radius: 6px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5) !important;
+}
+.monaco-workbench .monaco-menu .monaco-action-bar.vertical .action-menu-item { border-radius: 4px; margin: 0 4px; }
+
+.monaco-editor .suggest-widget,
+.monaco-editor .suggest-details,
+.monaco-editor .monaco-hover,
+.monaco-workbench .monaco-hover.workbench-hover,
+.monaco-editor .parameter-hints-widget,
+.monaco-editor .find-widget,
+.monaco-editor .rename-box {
+  border-radius: 6px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5) !important;
+}
+.monaco-editor .suggest-widget .monaco-list .monaco-list-row { border-radius: 4px; }
+
+/* Notifications */
+.monaco-workbench .notifications-toasts .notification-toast {
+  border-radius: 6px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .5) !important;
+}
+.monaco-workbench .notifications-center { border-radius: 6px !important; overflow: hidden; }
+
+/* Buttons and inputs */
+.monaco-workbench .monaco-button { border-radius: 4px !important; }
+.monaco-workbench .monaco-inputbox,
+.monaco-workbench .monaco-select-box { border-radius: 4px !important; }
+
+/* Command center */
+.monaco-workbench .part.titlebar .command-center .agent-status-pill,
+.monaco-workbench .part.titlebar .command-center .action-item.command-center-center { border-radius: 4px !important; }
+
+/* List rows: rounded selection in explorer & friends */
+.monaco-workbench .part.sidebar .monaco-list .monaco-list-row,
+.monaco-workbench .part.auxiliarybar .monaco-list .monaco-list-row { border-radius: 4px; }
+.monaco-workbench .part.sidebar .monaco-list .monaco-scrollable-element > .monaco-list-rows { padding: 0 4px; }
+
+/* Thin, rounded scrollbars */
+.monaco-workbench .monaco-scrollable-element > .scrollbar > .slider { border-radius: 4px; }
+.monaco-workbench .monaco-scrollable-element > .scrollbar.vertical > .slider { width: 6px !important; left: 4px !important; }
+.monaco-workbench .monaco-scrollable-element > .scrollbar.horizontal > .slider { height: 6px !important; top: 4px !important; }
+
+/* Status bar items as pills */
+.monaco-workbench .part.statusbar > .items-container > .statusbar-item > .statusbar-item-label { border-radius: 3px; }
+
+
+/* Subtle motion */
+.monaco-workbench .monaco-list-row,
+.monaco-workbench .monaco-button,
+.monaco-workbench .action-item .action-label { transition: background-color .12s ease, color .12s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .monaco-workbench * { transition: none !important; }
+}
+
+/* ==== Glazecode chrome ==============================================================
+   Panels are rounded cards floating on a darker frame; tabs are pills; the view switcher is a
+   segmented control. Frame colour = titleBar.activeBackground (#121110). */
+
+/* Cards: each panel is clipped to a rounded rectangle (real clipping, nothing painted over the content),
+   the frame colour shows in the gaps, and a hairline border sits just inside the edge. */
+.monaco-workbench, .monaco-workbench .monaco-grid-view, .monaco-workbench .monaco-grid-branch-node,
+.monaco-workbench > .monaco-grid-view .split-view-view { background-color: #121110; }
+.monaco-workbench .part.sidebar,
+.monaco-workbench .part.editor,
+.monaco-workbench .part.auxiliarybar,
+.monaco-workbench .part.panel {
+  --gc-t: 3px; --gc-r: 3px; --gc-b: 3px; --gc-l: 3px;
+  position: relative; overflow: hidden;
+  clip-path: inset(var(--gc-t) var(--gc-r) var(--gc-b) var(--gc-l) round 10px);
+}
+.monaco-workbench .part.sidebar { --gc-l: 7px; }
+.monaco-workbench .part.auxiliarybar { --gc-r: 7px; }
+.monaco-workbench.nosidebar .part.editor,
+.monaco-workbench.sidebar-right .part.editor { --gc-l: 7px; }
+.monaco-workbench.noauxiliarybar.sidebar-left .part.editor,
+.monaco-workbench.nosidebar.noauxiliarybar .part.editor { --gc-r: 7px; }
+.monaco-workbench .part.sidebar::after,
+.monaco-workbench .part.editor::after,
+.monaco-workbench .part.auxiliarybar::after,
+.monaco-workbench .part.panel::after {
+  content: ''; position: absolute; pointer-events: none; z-index: 30; box-sizing: border-box;
+  top: var(--gc-t); right: var(--gc-r); bottom: var(--gc-b); left: var(--gc-l);
+  border: 1px solid #2a2724; border-radius: 10px;
+}
+
+/* Title bar: wordmark, quiet icons, search as a pill */
+.monaco-workbench .part.titlebar > .titlebar-container > .titlebar-left::after {
+  content: 'glazecode'; order: 1; align-self: center; margin: 0 6px 0 2px;
+  font: 600 12px/1 'Cascadia Code', Consolas, monospace; letter-spacing: .02em; color: #d9d4ca;
+}
+.monaco-workbench .part.titlebar > .titlebar-container > .titlebar-left > .window-appicon { order: 0; }
+.monaco-workbench .part.titlebar > .titlebar-container > .titlebar-left > .menubar { order: 2; }
+.monaco-workbench .part.titlebar .command-center .action-item.command-center-center {
+  border-radius: 8px !important; height: 24px !important; max-width: 420px;
+}
+.monaco-workbench .part.titlebar .command-center .action-item.command-center-center .search-label,
+.monaco-workbench .part.titlebar .command-center .action-item.command-center-center .search-icon { opacity: .8; }
+.monaco-workbench .action-item:has(> .codicon-accounts-view-bar-icon),
+.monaco-workbench .action-item:has(> .action-label.codicon-accounts-view-bar-icon) { display: none !important; }
+
+/* View switcher (activity bar on top of the sidebar) as a segmented control */
+.monaco-workbench .part.sidebar > .composite.header > .composite-bar-container { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 0 16px 0 10px; box-sizing: border-box; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar { flex: 1 1 auto; min-width: 0; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar > .monaco-action-bar .actions-container {
+  background: #121110; border-radius: 8px; padding: 2px; gap: 2px; height: 26px; margin: 7px 0 0 0; box-sizing: border-box;
+}
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item { border-radius: 6px; height: 22px !important; flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; max-width: 44px; display: flex; justify-content: center; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .monaco-action-bar,
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .actions-container { width: 100% !important; max-width: 100%; overflow: hidden; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .actions-container { justify-content: space-between; }
+/* the ☰ menu: same height and line as the switcher */
+.monaco-workbench .part.sidebar > .composite.header .menubar { height: 26px !important; margin: 7px 6px 0 0; align-self: flex-start; }
+.monaco-workbench .part.sidebar > .composite.header .menubar .menubar-menu-button { height: 26px !important; width: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; }
+.monaco-workbench .part.sidebar > .composite.header .menubar .menubar-menu-button:hover { background: #1f1d1b; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item .action-label { height: 22px !important; line-height: 22px !important; padding: 0 !important; width: 100% !important; text-align: center; mask-position: center !important; -webkit-mask-position: center !important; border-radius: 6px; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item.checked { background: #2a2438; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item .active-item-indicator { display: none !important; }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item:not(.checked):hover { background: #1f1d1b; }
+
+/* Tabs as pills */
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-and-actions-container { padding-top: 8px; box-sizing: border-box; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container { align-items: center; padding: 0 8px 0 13px; gap: 3px; }
+.monaco-workbench.nosidebar .part.editor > .content .editor-group-container > .title .tabs-container { padding-left: 16px; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .editor-actions { padding-right: 10px !important; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab {
+  height: 26px !important; line-height: 26px !important; border-radius: 7px; border: none !important;
+  padding-left: 10px !important; margin: 0 !important;
+}
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .tab-border-top-container,
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .tab-border-bottom-container { display: none !important; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab.active::before {
+  content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: #a585f2; margin: auto 7px auto 0;
+}
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab:not(.active):not(:hover):not(.dirty) > .tab-actions { opacity: 0; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab > .tab-actions .action-label { border-radius: 4px; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .editor-actions { padding-top: 0; }
+
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .monaco-icon-label,
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .tab-label,
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab > .tab-actions { line-height: 26px !important; height: 26px !important; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .monaco-icon-label::before { height: 26px !important; line-height: 26px !important; }
+
+/* Section titles: sentence case instead of VS Code's small caps */
+.monaco-workbench .part.sidebar > .title > .title-label h2,
+.monaco-workbench .part.auxiliarybar > .title > .title-label h2,
+.monaco-workbench .part.panel > .title > .title-label h2,
+.monaco-workbench .pane-composite-part > .title > .title-label h2 {
+  text-transform: none !important; font: 600 12px/35px var(--vscode-font-family) !important; letter-spacing: 0 !important; color: #d9d4ca;
+}
+.monaco-workbench .monaco-pane-view .pane > .pane-header {
+  text-transform: none !important; font-weight: 600 !important; font-size: 12px !important; letter-spacing: 0 !important; color: #a8a29a;
+}
+.monaco-workbench .monaco-pane-view .pane > .pane-header .title { text-transform: none !important; }
+
+/* Breadcrumbs: quiet, small */
+.monaco-workbench .part.editor > .content .editor-group-container > .title .breadcrumbs-control { opacity: .55; transition: opacity .15s; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .breadcrumbs-control:hover { opacity: 1; }
+.monaco-workbench .part.editor > .content .editor-group-container > .title .breadcrumbs-control .monaco-breadcrumb-item { font-size: 11.5px; }
+
+/* Status bar: quiet text on the frame, no remote "><" block */
+.monaco-workbench .part.statusbar #status\.host,
+.monaco-workbench .part.statusbar .statusbar-item.remote-kind { display: none !important; }
+.monaco-workbench .part.statusbar > .items-container > .statusbar-item > .statusbar-item-label { border-radius: 5px; padding: 0 7px; }
+
+/* Status bar: quiet text on the frame */
+.monaco-workbench .part.statusbar { padding: 0 6px; }
+
+/* ==== Glazecode motion =================================================================
+   Opening: the logo appears on the dark frame, then the window settles in.
+   Interaction: small presses and fades so clicks feel answered. Off with reduced motion. */
+body::before, body::after { pointer-events: none; position: fixed; z-index: 2147483000; }
+body::before { content: ''; inset: 0; background: #121110; animation: gc-boot-bg .45s ease .8s both; }
+body::after {
+  content: 'glazecode'; left: 50%; top: 50%; width: 220px; padding-top: 74px; text-align: center;
+  font: 600 13px/1 'Cascadia Code', Consolas, monospace; letter-spacing: .08em; color: #d9d4ca;
+  background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0Ij4gPHJlY3QgeD0iMSIgeT0iMSIgd2lkdGg9IjIyIiBoZWlnaHQ9IjIyIiByeD0iNSIgZmlsbD0iIzFjMWIxOSIvPiA8cmVjdCB4PSI5LjgiIHk9IjguOSIgd2lkdGg9IjQuNCIgaGVpZ2h0PSI4LjEiIGZpbGw9IiNhNTg1ZjIiLz4gPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZThlNGRjIiBzdHJva2Utd2lkdGg9IjEuMyI+IDxyZWN0IHg9IjUiIHk9IjUiIHdpZHRoPSI5LjIiIGhlaWdodD0iMTEuMSIvPiA8cmVjdCB4PSI5LjgiIHk9IjcuOSIgd2lkdGg9IjkuMiIgaGVpZ2h0PSIxMS4xIi8+IDwvZz4gPC9zdmc+") center top / 56px 56px no-repeat;
+  animation: gc-boot-logo 1.25s cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes gc-boot-bg { to { opacity: 0; visibility: hidden; } }
+@keyframes gc-boot-logo {
+  0% { opacity: 0; transform: translate(-50%, -46%) scale(.9); filter: blur(4px); }
+  28% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
+  62% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; visibility: hidden; transform: translate(-50%, -52%) scale(1.04); }
+}
+.monaco-workbench > .monaco-grid-view { animation: gc-settle .6s cubic-bezier(.2,.8,.2,1) .78s both; }
+.monaco-workbench > .part.titlebar, .monaco-workbench > .part.statusbar { animation: gc-fade .5s ease .82s both; }
+@keyframes gc-settle { from { opacity: 0; transform: scale(.985) translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes gc-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Panels that open later (sidebar, bottom panel) slide in softly */
+.monaco-workbench .part.sidebar > .content, .monaco-workbench .part.panel > .content, .monaco-workbench .part.auxiliarybar > .content { animation: gc-in .28s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes gc-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* Presses */
+.monaco-workbench .monaco-button, .monaco-workbench .monaco-text-button,
+.monaco-workbench .action-item .action-label, .monaco-workbench .tabs-container > .tab,
+.monaco-workbench .statusbar-item-label { transition: background-color .15s ease, color .15s ease, transform .09s ease, opacity .15s ease; }
+.monaco-workbench .monaco-button:active, .monaco-workbench .monaco-text-button:active { transform: scale(.97); }
+.monaco-workbench .action-item .action-label:active { transform: scale(.88); }
+.monaco-workbench .tabs-container > .tab:active { transform: scale(.97); }
+.monaco-workbench .statusbar-item-label:active { transform: scale(.95); }
+.monaco-workbench .part.sidebar > .composite.header .composite-bar .action-item { transition: background-color .2s ease; }
+
+/* New tabs grow in */
+.monaco-workbench .tabs-container > .tab { animation: gc-tab .22s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes gc-tab { from { opacity: 0; transform: translateY(3px) scale(.96); } to { opacity: 1; transform: none; } }
+
+/* Popups: command palette drops in, menus / hovers / suggestions fade in */
+.monaco-workbench .quick-input-widget { animation: gc-drop .16s cubic-bezier(.2,.8,.2,1) both; }
+.monaco-workbench .context-view .monaco-menu-container,
+.monaco-workbench .monaco-hover, .monaco-workbench .editor-widget.suggest-widget { animation: gc-pop-in .12s ease-out both; }
+@keyframes gc-drop { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes gc-pop-in { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, body::after { display: none; }
+  .monaco-workbench *, .monaco-workbench > * { animation: none !important; }
+}
+
+/* Webview tabs (Home, Glazecode Settings, Preview) draw their icon in a box taller than our 26px pill tabs,
+   which pushed the icon below the text. Fit the box to the tab and centre the icon like the file icons. */
+.monaco-workbench .part.editor > .content .editor-group-container > .title .tabs-container > .tab .monaco-icon-label-iconpath {
+  height: 26px !important;
+  width: 16px !important;
+  margin-top: 0 !important;
+  background-size: 14px !important;
+  background-position: center !important;
+  align-self: center;
+}
+
+/* Section headers (Outline, Timeline, folder name...) start at the very edge of the part, under the card's
+   rounded clip, which cut their arrows off. Move them inside the card. */
+.monaco-workbench .part.sidebar .pane > .pane-header,
+.monaco-workbench .part.auxiliarybar .pane > .pane-header,
+.monaco-workbench .part.panel .pane > .pane-header {
+  padding-left: 9px !important;
+}
+.monaco-workbench .part.sidebar .pane > .pane-header .twisties,
+.monaco-workbench .part.auxiliarybar .pane > .pane-header .twisties { margin-left: 0 !important; }
+/* Tree rows get a little room too, so the first level of arrows never touches the card edge. */
+.monaco-workbench .part.sidebar .monaco-list .monaco-tl-row,
+.monaco-workbench .part.auxiliarybar .monaco-list .monaco-tl-row { padding-left: 5px; box-sizing: border-box; }
+
+/* Count badges on the view switcher (e.g. "1" unsaved file on Explorer) hung below the bar and were cut.
+   Sit them small in the icon's top-right corner, inside the bar. */
+.monaco-workbench .part.sidebar > .composite.header .action-item .badge {
+  top: 3px !important;
+  left: auto !important;
+  right: 2px !important;
+  bottom: auto !important;
+}
+.monaco-workbench .part.sidebar > .composite.header .action-item .badge .badge-content {
+  min-width: 12px !important;
+  height: 12px !important;
+  line-height: 12px !important;
+  padding: 0 3px !important;
+  font-size: 9px !important;
+  border-radius: 7px !important;
+  top: 0 !important;
+  right: 0 !important;
+  left: auto !important;
+  position: absolute !important;
+  box-shadow: 0 0 0 1.5px #121110;
+}

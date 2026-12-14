@@ -1,0 +1,150 @@
+<p align="center">
+  <img src="build/assets/icon_512.png" width="96" alt="Glazecode">
+</p>
+
+<h1 align="center">Glazecode</h1>
+<p align="center"><b>Your editor. Your models. Nothing hidden.</b></p>
+<p align="center">
+  A free, open-source AI code editor for Windows that runs on <i>your own</i> models:<br>
+  Ollama, LM Studio, llama.cpp, vLLM, a server in your closet, or any compatible API.
+</p>
+<p align="center">
+  <a href="../../actions/workflows/release.yml"><img alt="Build" src="../../actions/workflows/release.yml/badge.svg"></a>
+  <a href="../../actions/workflows/codeql.yml"><img alt="CodeQL" src="../../actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-informational"></a>
+  <a href="https://ko-fi.com/AlexOfTheForest"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white"></a>
+</p>
+
+---
+
+## Why
+
+I loved what AI code editors could do. Then, bit by bit, corporate greed took it away: the good parts moved
+behind subscriptions, "Pro" tiers and usage limits. So I built the editor I wanted, and I made it free.
+
+Other AI editors let you use your own model only on a paid plan, route your code through
+their servers, or don't show you what they send. Glazecode makes three promises:
+
+| | |
+|---|---|
+| **Your model, always free** | Bring-your-own-model is the *only* mode. No account, no subscription, no "Pro" tier. |
+| **Nothing hidden** | Every request the AI makes is shown in the **AI Traffic Log**: URL, headers (keys redacted), the full prompt *including the system prompt*, and the full response. A copy is saved as `requests.jsonl` on your PC. |
+| **No middleman** | Glazecode has no servers. It talks **only** to the endpoint you configure. Telemetry is off (inherited from VSCodium). |
+| **Checkable, not just claimed** | Built in public by GitHub Actions, checksums and signed build provenance on every release, zero npm dependencies. See [SECURITY.md](SECURITY.md) for the full list of network requests and how to verify a download. |
+
+## Install (Windows 10/11, x64)
+
+1. Download **`Glazecode-Setup-x64-<version>.exe`** from [Releases](../../releases/latest).
+2. Run it. It installs for your user only (no admin prompt) and adds a Start menu entry, plus an optional desktop icon and "Open with Glazecode" in the right-click menu.
+
+Prefer not to install? Grab the **portable zip**, unzip it anywhere, and run `Glazecode.exe`. Your settings stay in the `data` folder next to it.
+
+**Is it safe?** Check it yourself in 30 seconds. Compare the file's hash with `SHA256SUMS.txt` from the release, and confirm GitHub built it from this repo:
+
+```powershell
+Get-FileHash .\Glazecode-Setup-x64-0.1.0.exe
+gh attestation verify .\Glazecode-Setup-x64-0.1.0.exe --repo AlexOfTheForest/glazecode
+```
+
+If Windows shows *"Windows protected your PC"*, that's because the download is new and not yet code-signed, not because something is wrong. Details in [SECURITY.md](SECURITY.md#about-the-windows-smartscreen-warning).
+
+## Updates
+
+When a new version is out, an **Update to x.y.z** button appears in the status bar and on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. Nothing installs without your click, and you can switch the check off with `glazecode.update.checkAutomatically`.
+
+## Connect your model (2 minutes)
+
+**Easiest:** open Glazecode → **Set up AI** (Home, the status bar, or Settings → AI setup) → **Check my PC**.
+Glazecode looks at your memory, graphics card and free space and tells you honestly what runs well.
+One click installs [Ollama](https://ollama.com) (its installer must be signed by Ollama), downloads the model and connects it.
+If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, DeepSeek). These need an API key from the provider and are paid per use or have a free tier; a ChatGPT Plus or Claude Pro subscription doesn't include API access.
+
+**By hand, free and local with Ollama:**
+
+```powershell
+ollama pull qwen2.5-coder:7b      # chat + edits
+ollama pull qwen2.5-coder:1.5b    # fast autocomplete
+```
+
+Open Glazecode → **Connect model** (on the home screen or the status bar) → *Ollama* → pick the models. Done.
+
+Other options in the same dialog: **LM Studio**, **llama.cpp server**, **any OpenAI-compatible URL** (vLLM, LocalAI, a GPU box on your LAN, OpenRouter, Groq…), or **Anthropic-compatible** APIs.
+API keys are stored in the Windows Credential Manager, never in settings files or logs.
+
+## Features
+
+| | Shortcut | |
+|---|---|---|
+| **Chat** | `Ctrl+L` | Ask about the open file or selection. A chip shows exactly what will be attached; click it to exclude. `+ file` attaches more. Code blocks have **Copy / Insert / Apply**. |
+| **Edit with AI** | `Ctrl+I` | Select code, describe the change, review a side-by-side diff. `Ctrl+Enter` accepts, `Ctrl+Backspace` rejects. With no selection it generates code at the cursor. |
+| **Autocomplete** | as you type | Ghost-text completions using fill-in-the-middle (best with coder models), falling back to chat mode automatically. Toggle from the status bar. |
+| **Traffic log** | status bar → eye | Every request and response, live. |
+| **Home screen** | | Recent projects, model status, shortcuts. |
+| **Glazecode Dark** | | Its own look: warm graphite and one violet accent, hairline borders, monospace labels, quiet floating menus, top activity bar. |
+
+Everything else you'd expect from a modern editor (extensions from [Open VSX](https://open-vsx.org), Git, terminal, debugger, language servers) comes from the open-source VS Code core.
+
+## How it's built
+
+Glazecode is built the same way Cursor and other forks are: the open-source VS Code core, rebranded, with the AI built in.
+
+```
+VSCodium release (MIT, telemetry-free build of Code - OSS)
+  + build/patch-app.js       → new name, icon, data folder; VSCodium auto-updates switched off
+  + build/workbench.css      → UI polish (radii, shadows, spacing)
+  + ai/                      → built-in "glazecode-core" extension: AI, theme, home screen
+  + build/installer.iss      → Inno Setup installer
+  = dist/Glazecode-Setup-x64-<ver>.exe  and  …-portable.zip
+```
+
+The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 1,400 lines. You can read all of it in an afternoon:
+
+| File | What it does |
+|---|---|
+| `providers.js` | The only code that talks to a model. OpenAI-compatible + Anthropic streaming, FIM, model listing. |
+| `log.js` | The traffic log. Every call in `providers.js` goes through it. |
+| `chat.js` + `media/chat.*` | Chat panel. |
+| `inlineEdit.js` | `Ctrl+I` edits and "Apply" from chat, shown as a diff. |
+| `autocomplete.js` | Ghost-text completions. |
+| `setup.js` | "Connect model" flow, first-run look. |
+| `home.js` + `media/home.*` | Home screen. |
+| `updater.js` | Update check + verified one-click install. |
+
+## Build it yourself
+
+Requirements: Windows, [Node.js 20+](https://nodejs.org), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer (`winget install JRSoftware.InnoSetup`). There's no `npm install`: the project has no dependencies.
+
+```powershell
+npm run check        # self-test, ~1 second
+npm run build        # downloads VSCodium (verified by SHA-256), patches it, builds dist/
+```
+
+`npm run build:portable` skips the installer. The VSCodium base version is pinned in `brand.json`. If your folder path is long, build somewhere short with `build/build.ps1 -OutDir C:\gc` (Windows has a 260-character path limit).
+
+To preview the chat and home UIs in a browser while designing, run `node dev/serve.js`.
+
+**Code signing (optional):** add the repository secrets `SIGN_CERT_PFX_BASE64` and `SIGN_CERT_PASSWORD`, and releases are signed automatically. That removes the SmartScreen warning over time. Free options for open-source projects include [SignPath Foundation](https://signpath.org).
+
+**Releasing:** bump `version` in `brand.json`, then push a tag such as `v0.2.0`. GitHub Actions builds the installer, portable zip and `SHA256SUMS.txt`, attests their provenance, and publishes a Release. Everyone's in-app updater offers it within 6 hours.
+
+**Renaming:** the product name, data folder, GitHub repo and installer ID all come from `brand.json`.
+
+## Roadmap
+
+- [ ] Agent mode: multi-file edits and terminal commands, each step shown and approved
+- [ ] Codebase indexing with a local embedding model
+- [ ] Glazecode Light theme
+- [ ] macOS and Linux builds
+- [ ] Build from Code - OSS source for deeper UI changes
+- [ ] `winget install glazecode`
+
+## Support Glazecode
+
+Glazecode is free: no paywall, no ads, no account, and no paid referrals, so no provider pays to be suggested.
+If it helps you, you can support it on [Ko-fi](https://ko-fi.com/AlexOfTheForest) or [GitHub Sponsors](https://github.com/sponsors/AlexOfTheForest)
+(also the **Sponsor** button at the top of this repo, or Settings → App → Support Glazecode in the app).
+
+## License
+
+MIT. See [LICENSE](LICENSE). Built on [VSCodium](https://github.com/VSCodium/vscodium) and [Code - OSS](https://github.com/microsoft/vscode) (both MIT).
+Not affiliated with Microsoft, VSCodium or Cursor. Provider logos in the AI setup come from [Simple Icons](https://simpleicons.org) (CC0) and are trademarks of their owners.

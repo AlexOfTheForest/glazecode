@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Chat preview</title>
+<link rel="stylesheet" href="../ai/media/chat.css">
+<style>
+  html { background: #1c1b19; }
+  body { --vscode-sideBar-background:#181716; --vscode-foreground:#d9d4ca; --vscode-descriptionForeground:#8a847b;
+         --vscode-font-family:'Segoe UI', system-ui, sans-serif; --vscode-editor-font-family:'Cascadia Code', Consolas, monospace;
+         width: 380px; margin: 0 auto; border-left: 1px solid #24221f; border-right: 1px solid #24221f; }
+</style></head>
+<body><div id="app"></div>
+<script src="mock.js"></script>
+<script>
+const reply = location.hash === '#convo' ? "Here's a landing page with separate files.\n\n```html index.html\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n```" : "Here's a safer version: it validates input and avoids dividing by zero.\n\n```ts\nexport function average(xs: number[]): number {\n  if (xs.length === 0) return 0;\n  return xs.reduce((a, b) => a + b, 0) / xs.length;\n}\n```\n\n- **Empty arrays** return `0` instead of `NaN`\n- Uses `reduce` with an explicit start value";
+window.__mockHost = (m) => {
+  if (m.type === 'ready') {
+    __emit({ type: 'model', model: 'qwen2.5-coder:14b', host: 'localhost:11434' });
+    __emit({ type: 'context', editor: 'stats.ts:12-18', includeEditor: true, attachments: ['types.ts'] });
+    if (location.hash === '#plan') {
+      __emit({ type: 'user', text: 'make a website about dog breeds with facts and a quiz', contextLabels: [] });
+      __emit({ type: 'planStart' });
+      const txt = '1. Set up the Vite + React skeleton\n2. Add the header and breed list\n3. Add the facts section\n4. Add a small breed quiz';
+      let i = 0; const t = setInterval(() => {
+        if (i < txt.length) { __emit({ type: 'planDelta', text: txt.slice(0, i += 5) }); return; }
+        clearInterval(t);
+        const steps = txt.split('\n').map((l) => ({ text: l.replace(/^\d+\. /, ''), status: 'todo' }));
+        const plan = { goal: 'dogs', steps, index: 0, state: 'running' };
+        const upd = () => __emit({ type: 'plan', plan: JSON.parse(JSON.stringify(plan)) });
+        steps[0].status = 'active'; upd();
+        __emit({ type: 'user', text: 'Step 1/4 · ' + steps[0].text, kind: 'step' });
+        __emit({ type: 'start', runId: 1 }); __emit({ type: 'delta', text: 'Setting up the project.' }); __emit({ type: 'done', model: 'qwen2.5-coder:7b', ms: 9000 });
+        setTimeout(() => {
+          steps[0].status = 'done'; steps[1].status = 'active'; upd();
+          __emit({ type: 'user', text: 'Step 2/4 · ' + steps[1].text, kind: 'step' });
+          __emit({ type: 'start', runId: 2 }); __emit({ type: 'delta', text: 'Adding the header and the breed list.' });
+          if (location.search.includes('paused')) {
+            __emit({ type: 'done', model: 'qwen2.5-coder:7b', ms: 9000, interrupted: true, reason: 'stopped' });
+            steps[1].status = 'paused'; plan.state = 'paused'; upd();
+          } else if (location.search.includes('done')) {
+            __emit({ type: 'done', model: 'qwen2.5-coder:7b', ms: 9000 });
+            steps.forEach((x) => (x.status = 'done')); plan.state = 'done'; upd();
+          }
+        }, 700);
+      }, 30);
+    }
+    if (location.hash === '#convo') {
+      const R = 7;
+      __emit({ type: 'user', text: 'make me an website for my dental clinic in german react', contextLabels: [] });
+      __emit({ type: 'start', runId: R });
+      __emit({ type: 'project', runId: R, root: 'C:\\Users\\dev\\Documents\\Glazecode Projects\\dental-clinic-german-react' });
+      __emit({ type: 'delta', text: "Ich erstelle eine React-Website für Ihre Zahnarztpraxis.\n\n```html index.html\n<!DOCTYPE html>\n<html lang=\"de\">\n```\n```jsx App.jsx\nconst App = () => {\n  const [open, setOpen] = React.useState(false);\n" });
+      __emit({ type: 'fileStart', runId: R, path: 'index.html', isNew: true });
+      __emit({ type: 'fileDone', runId: R, path: 'index.html', added: 24, removed: 0, isNew: true });
+      __emit({ type: 'fileStart', runId: R, path: 'App.jsx', isNew: true });
+      if (location.search.includes('cut')) {
+        __emit({ type: 'fileDone', runId: R, path: 'App.jsx', added: 80, removed: 0, isNew: true });
+        __emit({ type: 'done', model: 'qwen2.5-coder:7b', ms: 41000, requestId: 13, interrupted: true, reason: 'connection lost' });
+        __emit({ type: 'error', message: 'Could not reach ai.example.test. Is your model server running?' });
+      }
+      if (location.search.includes('done')) {
+        __emit({ type: 'delta', text: "}\n```\n```css style.css\nbody{}\n```\nFertig: Startseite, Leistungen, Team und Kontakt." });
+        __emit({ type: 'fileDone', runId: R, path: 'App.jsx', added: 112, removed: 0, isNew: true });
+        __emit({ type: 'fileDone', runId: R, path: 'style.css', added: 61, removed: 9, isNew: false });
+        __emit({ type: 'done', model: 'qwen2.5-coder:7b', ms: 18400, requestId: 12 });
+        __emit({ type: 'devStatus', runId: R, text: 'running at http://localhost:5173/', ok: true });
+        __emit({ type: 'agentDone', runId: R, root: 'C:\\x', inWorkspace: false, files: [
+          { path: 'index.html', added: 24, removed: 0, isNew: true }, { path: 'App.jsx', added: 112, removed: 0, isNew: true }, { path: 'style.css', added: 61, removed: 9, isNew: false } ] });
+      }
+    }
+  }
+  if (m.type === 'file' && m.act === 'undo') __emit({ type: 'fileState', runId: m.runId, path: m.path, status: 'undone' });
+  if (m.type === 'file' && m.act === 'keep') __emit({ type: 'fileState', runId: m.runId, path: m.path, status: 'kept' });
+  if (m.type === 'toggleEditor') __emit({ type: 'context', editor: 'stats.ts:12-18', includeEditor: m.value, attachments: [] });
+  if (m.type === 'send') {
+    __emit({ type: 'user', text: m.text, contextLabels: ['stats.ts:12-18'] });
+    __emit({ type: 'start' });
+    let i = 0; const t = setInterval(() => {
+      if (i >= reply.length) { clearInterval(t); __emit({ type: 'done', model: 'qwen2.5-coder:14b', ms: 2100, requestId: 8 }); return; }
+      __emit({ type: 'delta', text: reply.slice(i, i + 6) }); i += 6;
+    }, 16);
+  }
+};
+</script>
+<script src="../ai/media/chat.js"></script>
+</body></html>

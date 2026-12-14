@@ -1,0 +1,57 @@
+# Security
+
+Glazecode is a code editor that can read your code and send it to an AI model, so you should be able to check, not just trust, what it does. This page lists everything it does and how to verify it yourself.
+
+## What Glazecode sends over the network
+
+**Requests Glazecode itself makes.** Every one of these is shown in *Glazecode: Show AI Traffic Log*.
+
+| When | Where | What | Turn off |
+|---|---|---|---|
+| You chat, edit, or autocomplete | **The model endpoint you configured**, and nowhere else | Your prompt, the file/selection shown in the chat chips, the system prompt | Don't connect a model / `glazecode.autocomplete.enabled` |
+| You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
+| At startup and every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
+| You click **Update and restart** | `github.com` release assets of this repo | Downloads the installer + `SHA256SUMS.txt` | Don't click it |
+
+**Requests made by the editor core (VSCodium), the same as in VSCodium:**
+- The extension marketplace ([Open VSX](https://open-vsx.org)) when you browse extensions, and periodically to check installed extensions for updates (`extensions.autoCheckUpdates`).
+- Whatever *you* do: git push/pull, extensions you install, URLs you open.
+
+**What is never sent:** telemetry, crash reports, usage analytics, an account ID, or your code to anyone except your own model endpoint. Telemetry is compiled out of VSCodium, and Glazecode sets `enableTelemetry: false` (see `build/patch-app.js`).
+
+**API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this).
+
+## What Glazecode does on your PC
+
+- **Files:** chat answers are written into one project folder (the open folder, or a new one in `Documents\Glazecode Projects`). Paths outside that folder are refused. Every change can be reviewed (diff) and undone.
+- **Commands:** for npm projects the AI creates (for example Vite + React), Glazecode runs exactly two commands, `npm install` and `npm run dev`, in a visible terminal tab. It never runs commands the model writes. `npm install` downloads the packages listed in the project's `package.json` from the npm registry. Turn this off with `glazecode.agent.autoRun`.
+- **Preview:** a small web server bound to `127.0.0.1` (not reachable from other machines) serves the project folder to the preview panel.
+- **Chat history** is kept in Glazecode's local storage so a closed window can be continued. "New chat" clears it.
+
+## How releases are made
+
+- Every release is built by GitHub Actions from the tagged commit ([`.github/workflows/release.yml`](.github/workflows/release.yml)). No binaries are uploaded by hand.
+- The VSCodium base version is pinned in [`brand.json`](brand.json), and its download is checked against VSCodium's published SHA-256 before use.
+- Each release includes **`SHA256SUMS.txt`** and a signed **build provenance attestation** (Sigstore), which proves the files were built by this repository's workflow.
+- [CodeQL](.github/workflows/codeql.yml) scans the code on every push. Dependabot keeps the build tools up to date.
+- **Zero npm dependencies**, at runtime or build time. The AI code (`ai/src`) uses only Node built-ins and `fetch`. The one build tool, Electron's [`rcedit`](https://github.com/electron/rcedit) (sets the exe icon), is downloaded from its official release and pinned by SHA-256 in [`build/build.ps1`](build/build.ps1).
+
+## Verify a download
+
+```powershell
+# 1. The checksum matches the published SHA256SUMS.txt
+Get-FileHash .\Glazecode-Setup-x64-0.1.0.exe -Algorithm SHA256
+
+# 2. It was built by this repository's GitHub Actions workflow (needs the GitHub CLI)
+gh attestation verify .\Glazecode-Setup-x64-0.1.0.exe --repo AlexOfTheForest/glazecode
+```
+
+The built-in updater does step 1 automatically and refuses any installer that doesn't match. If your current Glazecode is code-signed, it also refuses an installer signed by anyone else.
+
+## About the Windows SmartScreen warning
+
+Until releases are signed with a code-signing certificate, Windows may show *"Windows protected your PC"* for a new download. That warning means the file is new and unsigned; it doesn't mean the file is unsafe. To be sure, run the two checks above and then click *More info → Run anyway*. Once releases are signed (see `SIGN_CERT_PFX_BASE64` in the release workflow), the warning goes away as the publisher builds reputation.
+
+## Reporting a vulnerability
+
+Please **don't** open a public issue. Use GitHub's private reporting: **Security → Report a vulnerability** on this repository. You'll get a reply within 7 days. Fixes ship as a new release, and the in-app updater offers it to everyone.

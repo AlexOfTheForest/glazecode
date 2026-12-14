@@ -1,0 +1,13 @@
+{
+  "name": "glazecode",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Open-source AI code editor for your own self-hosted models. No account, no telemetry, nothing hidden.",
+  "license": "MIT",
+  "scripts": {
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File build/build.ps1",
+    "build:portable": "powershell -NoProfile -ExecutionPolicy Bypass -File build/build.ps1 -NoInstaller",
+    "check": "node build/check.js",
+    "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File build/make-icons.ps1"
+  }
+}

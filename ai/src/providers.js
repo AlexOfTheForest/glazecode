@@ -1,0 +1,244 @@
+// Talks to the user's own model server. Two wire formats cover almost everything:
+//  - "openai":    POST {baseUrl}/chat/completions  (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, ...)
+//  - "anthropic": POST {baseUrl}/messages
+// No SDKs, no dependencies: plain fetch, so it's easy to audit.
+const vscode = require('vscode');
+const log = require('./log');
+
+let secrets;
+function init(context) { secrets = context.secrets; }
+
+class NotConfiguredError extends Error {
+  constructor() { super('No AI model is connected yet. Run "Glazecode: Connect AI Model…".'); this.name = 'NotConfiguredError'; }
+}
+
+function config() {
+  const c = vscode.workspace.getConfiguration('glazecode');
+  const chatModel = c.get('chatModel', '');
+  return {
+    apiType: c.get('apiType', 'openai'),
+    baseUrl: String(c.get('baseUrl', '') || '').trim().replace(/\/+$/, ''),
+    chatModel,
+    autocompleteModel: c.get('autocomplete.model', '') || chatModel,
+    temperature: c.get('temperature', 0.2),
+    maxTokens: c.get('maxTokens', 4096),
+    extraHeaders: c.get('extraHeaders', {}) || {},
+  };
+}
+
+const keyName = (baseUrl) => `glazecode.apiKey:${baseUrl}`;
+async function getApiKey(baseUrl) { return (await secrets.get(keyName(baseUrl))) || ''; }
+async function storeApiKey(baseUrl, key) {
+  if (key) await secrets.store(keyName(baseUrl), key);
+  else await secrets.delete(keyName(baseUrl));
+}
+
+async function buildHeaders(apiType, baseUrl, extraHeaders = {}, key) {
+  if (key === undefined) key = await getApiKey(baseUrl);
+  const h = { 'Content-Type': 'application/json' };
+  if (apiType === 'anthropic') {
+    h['anthropic-version'] = '2023-06-01';
+    if (key) h['x-api-key'] = key;
+  } else if (key) {
+    h['Authorization'] = `Bearer ${key}`;
+  }
+  return { ...h, ...extraHeaders };
+}
+
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530]);
+
+async function httpError(res, url) {
+  const text = await res.text().catch(() => '');
+  const host = (() => { try { return new URL(url).host; } catch { return url; } })();
+  let detail = text.slice(0, 800);
+  if (/^\s*(<!DOCTYPE|<html)/i.test(text)) {
+    // An HTML error page (e.g. from Cloudflare or nginx in front of the model server): keep only its title.
+    const title = ((text.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '').replace(/\s+/g, ' ').trim();
+    const via = /cloudflare|cf-wrapper|cf-error/i.test(text) ? 'Cloudflare' : 'the proxy';
+    detail = `${via} says: "${title || 'error page'}"`;
+    if (res.status >= 500) detail += `. The model server behind ${host} isn't responding: check that it is running.`;
+  }
+  const err = new Error(`HTTP ${res.status} ${res.statusText} from ${url}${detail ? `\n${detail}` : ''}`);
+  err.status = res.status;
+  err.retryable = RETRYABLE.has(res.status);
+  return err;
+}
+
+function friendly(e, url) {
+  if (e.name === 'AbortError') return e;
+  if (e.status) return e;
+  const cause = e.cause && (e.cause.code || e.cause.message);
+  const err = new Error(`Could not reach ${url}${cause ? ` (${cause})` : ''}. Is your model server running?`);
+  err.cause = e;
+  err.retryable = true;
+  return err;
+}
+
+/** Parse a Server-Sent-Events body into the payload of each `data:` line. */
+async function* sseData(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, '');
+      buf = buf.slice(i + 1);
+      if (line.startsWith('data:')) yield line.slice(5).trim();
+    }
+  }
+  if (buf.startsWith('data:')) yield buf.slice(5).trim();
+}
+
+const openaiDelta = (j) => j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+const reasoningDelta = (j) => {
+  const d = j.choices && j.choices[0] && j.choices[0].delta;
+  if (d) return d.reasoning_content || d.reasoning || '';
+  return (j.type === 'content_block_delta' && j.delta && j.delta.thinking) || '';
+};
+const anthropicDelta = (j) => (j.type === 'content_block_delta' && j.delta && j.delta.text) || '';
+
+/**
+ * Stream a chat completion. Yields text chunks.
+ * @param {{system?: string, messages: {role: string, content: string}[], model?: string, purpose: string,
+ *          signal?: AbortSignal, maxTokens?: number, temperature?: number, stop?: string[], onRequest?: (entry) => void}} opts
+ */
+async function* streamChat(opts) {
+  const c = config();
+  const model = opts.model || c.chatModel;
+  if (!c.baseUrl || !model) throw new NotConfiguredError();
+  const temperature = opts.temperature ?? c.temperature;
+  const maxTokens = opts.maxTokens || c.maxTokens;
+
+  let url, body, extract;
+  if (c.apiType === 'anthropic') {
+    url = `${c.baseUrl}/messages`;
+    body = { model, max_tokens: maxTokens, temperature, stream: true, messages: opts.messages };
+    if (opts.system) body.system = opts.system;
+    if (opts.stop) body.stop_sequences = opts.stop;
+    extract = anthropicDelta;
+  } else {
+    url = `${c.baseUrl}/chat/completions`;
+    const messages = opts.system ? [{ role: 'system', content: opts.system }, ...opts.messages] : opts.messages;
+    body = { model, messages, stream: true, temperature, max_tokens: maxTokens };
+    if (opts.stop) body.stop = opts.stop;
+    extract = openaiDelta;
+  }
+
+  const headers = await buildHeaders(c.apiType, c.baseUrl, c.extraHeaders);
+  const entry = log.start({ purpose: opts.purpose, url, headers, body });
+  if (opts.onRequest) opts.onRequest(entry);
+
+  let text = '';
+  let finish = null;
+  let thinking = false;
+  let outcome = { error: 'stopped by user' };
+  try {
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+    } catch (e) { throw friendly(e, url); }
+    if (!res.ok) throw await httpError(res, url);
+    for await (const data of sseData(res.body)) {
+      if (data === '[DONE]') break;
+      let j;
+      try { j = JSON.parse(data); } catch { continue; }
+      if (j.error) throw new Error(typeof j.error === 'string' ? j.error : (j.error.message || JSON.stringify(j.error)));
+      const fr = (j.choices && j.choices[0] && j.choices[0].finish_reason) || (j.type === 'message_delta' && j.delta && j.delta.stop_reason);
+      if (fr) finish = fr === 'max_tokens' ? 'length' : fr;
+      const r = reasoningDelta(j);
+      if (r && !text) { if (!thinking) { thinking = true; yield '<think>'; } yield r; }
+      const d = extract(j);
+      if (d) { if (thinking) { thinking = false; yield '</think>\n'; } text += d; yield d; }
+    }
+    outcome = { status: res.status };
+    if (opts.onFinish) opts.onFinish(finish);
+  } catch (e) {
+    outcome = { error: e.name === 'AbortError' ? 'cancelled' : e.message };
+    throw e;
+  } finally {
+    log.finish(entry, { response: text, ...outcome });
+  }
+}
+
+/** Convenience: run streamChat to completion and return the full text. */
+async function chat(opts) {
+  let out = '';
+  for await (const d of streamChat(opts)) out += d;
+  return out;
+}
+
+/** Fill-in-the-middle completion via the OpenAI-style /completions endpoint (prompt + suffix). */
+async function completeFim({ prompt, suffix, model, signal, maxTokens = 128, stop }) {
+  const c = config();
+  if (!c.baseUrl || !model) throw new NotConfiguredError();
+  const url = `${c.baseUrl}/completions`;
+  const body = { model, prompt, suffix, max_tokens: maxTokens, temperature: 0, stream: false };
+  if (stop) body.stop = stop;
+  const headers = await buildHeaders(c.apiType, c.baseUrl, c.extraHeaders);
+  const entry = log.start({ purpose: 'autocomplete', url, headers, body });
+  let text = '';
+  try {
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+    } catch (e) { throw friendly(e, url); }
+    if (!res.ok) throw await httpError(res, url);
+    const j = await res.json();
+    text = (j.choices && j.choices[0] && j.choices[0].text) || '';
+    log.finish(entry, { response: text, status: res.status });
+    return text;
+  } catch (e) {
+    log.finish(entry, { response: text, error: e.name === 'AbortError' ? 'cancelled' : e.message });
+    throw e;
+  }
+}
+
+/** List models offered by an endpoint (GET {baseUrl}/models). */
+async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHeaders) {
+  baseUrl = baseUrl.replace(/\/+$/, '');
+  const url = `${baseUrl}/models`;
+  const headers = await buildHeaders(apiType, baseUrl, extraHeaders, key);
+  delete headers['Content-Type'];
+  const entry = log.start({ purpose: 'list models', method: 'GET', url, headers });
+  try {
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+    } catch (e) { throw friendly(e, url); }
+    if (!res.ok) throw await httpError(res, url);
+    const j = await res.json();
+    const ids = (j.data || j.models || []).map((m) => m.id || m.name).filter(Boolean).sort();
+    log.finish(entry, { response: ids.join('\n'), status: res.status });
+    return ids;
+  } catch (e) {
+    log.finish(entry, { error: e.message });
+    throw e;
+  }
+}
+
+/** Remove reasoning blocks and markdown fences from code-only answers. */
+function cleanCode(text) {
+  let t = text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
+  const fence = t.match(/```[^\n`]*\n([\s\S]*?)(\n```|$)/);
+  if (fence && t.trim().startsWith('```')) t = fence[1];
+  return t;
+}
+
+/** True when an API key would travel unencrypted over a network that isn't this PC or a private LAN. */
+function isPlainHttpRemote(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:') return false;
+    const h = u.hostname;
+    return !(h === 'localhost' || h === '::1' || h === '[::1]' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /\.(local|lan|home\.arpa|internal)$/.test(h));
+  } catch { return false; }
+}
+
+const isAuthError = (e) => e && (e.status === 401 || e.status === 403);
+
+module.exports = { isPlainHttpRemote, isAuthError, init, config, getApiKey, storeApiKey, streamChat, chat, completeFim, listModels, cleanCode, NotConfiguredError };

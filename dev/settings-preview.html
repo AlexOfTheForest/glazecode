@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Settings preview</title>
+<link rel="stylesheet" href="../ai/media/settings.css">
+</head>
+<body><div id="app"></div>
+<script src="mock.js"></script>
+<script src="setup-mock.js"></script>
+<script>
+window.acquireVsCodeApi = () => ({ postMessage: (m) => setTimeout(() => window.__mockHost(m)), getState() {}, setState() {} });
+const values = { apiType: 'openai', baseUrl: 'http://ai.example.test/v1', chatModel: 'qwen2.5-coder:7b', temperature: 0.2, maxTokens: 4096, maxContextChars: 24000, systemPrompt: '',
+  'agent.stepByStep': 'auto', 'agent.autoPreview': true, 'agent.autoRun': true, 'agent.autoContinue': true, 'agent.autoRepair': true,
+  'autocomplete.enabled': false, 'autocomplete.mode': 'fim', 'autocomplete.model': '', 'autocomplete.debounceMs': 350,
+  'log.saveToDisk': true, 'log.includeAutocomplete': true, 'home.showOnStartup': true, 'update.checkAutomatically': true };
+const push = () => __emit({ type: 'state', values, hasKey: true, chats: 7, version: '0.1.0', cloud: SETUP_MOCK.cloud, catalog: SETUP_MOCK.catalog, support: location.search.includes('nosupport') ? [] : SETUP_MOCK.support });
+const prof = new URLSearchParams(location.search).get('pc') || 'basic';
+window.__mockHost = (m) => {
+  if (m.type === 'ready') push();
+  if (m.type === 'set') { values[m.key] = m.value; push(); }
+  if (m.type === 'scan') setTimeout(() => __emit(SETUP_MOCK[prof]), 700);
+  if (m.type === 'localSetup') {
+    const seq = [['installer', 0, 1e9], ['installer', 6e8, 1e9], ['verify'], ['install'], ['start'], ['model', 3e8, 2.04e9], ['model', 1.4e9, 2.04e9]];
+    seq.forEach(([stage, done, total], i) => setTimeout(() => __emit({ type: 'progress', stage, done, total }), 300 + i * 350));
+    if (!location.hash.includes('stay')) setTimeout(() => __emit({ type: 'setupDone', ok: true, model: 'glazecode-qwen2.5-coder-3b:8k', text: 'Qwen2.5 Coder 3B runs on this PC and Glazecode is connected to it.' }), 300 + seq.length * 350 + 400);
+  }
+  if (m.type === 'cloudConnect') { __emit({ type: 'cloud', id: m.id, busy: true, text: 'checking the key…' }); setTimeout(() => { values.baseUrl = SETUP_MOCK.cloud.find((p) => p.id === m.id).baseUrl; values.chatModel = 'qwen/qwen3-coder'; push(); __emit({ type: 'cloud', id: m.id, ok: true, text: 'Connected · qwen/qwen3-coder' }); }, 800); }
+  if (m.type === 'test') setTimeout(() => __emit({ type: 'test', ok: location.hash !== '#bad', text: location.hash === '#bad' ? 'Could not reach ai.example.test (HTTP 530)' : 'Connected in 182 ms · 3 models · qwen2.5-coder:7b is available' }), 600);
+};
+</script>
+<script src="../ai/media/settings.js"></script>
+</body></html>
