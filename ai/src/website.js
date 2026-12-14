@@ -830,13 +830,34 @@ const CREDIT_URL = 'https://alexoftheforest.github.io/glazecode/';
 function credit(rel, code) {
   const jsx = /\.[jt]sx$/i.test(rel);
   if (!jsx && !/\.html?$/i.test(rel)) return code;
-  const end = code.lastIndexOf('</footer>');
-  if (end < 0 || code.includes(CREDIT_URL)) return code;
+  let end = code.lastIndexOf('</footer>');
+  const start = code.lastIndexOf('<footer', end);
+  if (end < 0 || start < 0 || code.includes(CREDIT_URL)) return code;
+  // most footers wrap everything in one container div: the line goes in there, so it gets the same padding
+  const inner = footerWrapperEnd(code, code.indexOf('>', start) + 1, end);
+  if (inner > 0) end = inner;
   const indent = (code.slice(code.lastIndexOf('\n', end) + 1, end).match(/^[ \t]*/) || [''])[0];
   const cls = jsx ? 'className' : 'class';
-  const line = `${indent}  <p ${cls}="mt-6 text-xs opacity-70">Made with <a href="${CREDIT_URL}" ${cls}="underline">Glazecode</a></p>\n`;
+  const center = /\btext-center\b/.test(code.slice(start, end)) ? ' text-center' : '';
+  const line = `${indent}  <p ${cls}="mt-6 text-sm opacity-70${center}">Made with <a href="${CREDIT_URL}" ${cls}="underline">Glazecode</a></p>\n`;
   const at = code.lastIndexOf('\n', end) + 1;
+  if (at <= start) return code;
   return code.slice(0, at) + line + code.slice(at);
+}
+
+// Where the footer's single wrapping div closes, or -1 when its children sit in the footer directly
+function footerWrapperEnd(code, from, to) {
+  const body = code.slice(from, to);
+  const first = body.search(/\S/);
+  if (first < 0 || !body.startsWith('<div', first) || !/^\s*<\/div>\s*$/.test(body.slice(body.lastIndexOf('</div>')))) return -1;
+  const tags = /<div\b[^>]*?(\/?)>|<\/div>/g;
+  let depth = 0, m;
+  while ((m = tags.exec(body))) {
+    if (m[0] === '</div>') depth--;
+    else if (!m[1]) depth++;
+    if (depth === 0) return m.index === body.lastIndexOf('</div>') ? from + m.index : -1;
+  }
+  return -1;
 }
 
 /** Files a website step needs in full; the others are only listed, so small models keep room to answer. */

@@ -365,6 +365,13 @@ const server = http.createServer((req, res) => {
           const at = lines.findIndex((l) => l.includes('Made with'));
           at > 0 && lines[at + 1].trim() === '</footer>' && /^ {6}<p className=/.test(lines[at]) && W.credit('src/components/Footer.jsx', once) === once
             ? ok('website: the credit goes inside the footer once, lined up with the other lines') : bad(`website credit jsx: ${once}`);
+          const wrapped = W.credit('src/components/Footer.jsx', '    <footer className="bg-primary py-12">\n      <div className="container">\n        <div className="flex">\n          <a href="#menu">Menu</a>\n        </div>\n        <div className="mt-8 text-center">\n          <p>© 2026 Bakery</p>\n        </div>\n      </div>\n    </footer>\n');
+          const wl = wrapped.split('\n');
+          const wi = wl.findIndex((l) => l.includes('Made with'));
+          wi > 0 && wl[wi + 1] === '      </div>' && wl[wi + 2] === '    </footer>' && /^ {8}<p className="[^"]*text-center/.test(wl[wi])
+            ? ok('website: in a footer with one wrapper the credit goes inside it, centred like the copyright') : bad(`website credit wrapper: ${wrapped}`);
+          const two = W.credit('src/components/Footer.jsx', '<footer>\n  <div>a</div>\n  <div>b</div>\n</footer>\n');
+          two.split('\n')[3].includes('Made with') && !/text-center/.test(two) ? ok('website: with several blocks in the footer the credit goes last') : bad(`website credit blocks: ${two}`);
           const html = W.credit('index.html', '<body>\n  <footer>\n    <p>x</p>\n  </footer>\n</body>\n');
           /<p class="mt-6[^>]*>Made with <a href="https:\/\/alexoftheforest\.github\.io\/glazecode\/" class="underline">/.test(html) && W.credit('src/components/Hero.jsx', '<section />') === '<section />' && W.credit('style.css', 'footer{}') === 'footer{}'
             ? ok('website: the credit uses class in HTML and leaves files without a footer alone') : bad(`website credit html: ${html}`);
