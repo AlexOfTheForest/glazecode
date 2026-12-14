@@ -150,6 +150,11 @@ const server = http.createServer((req, res) => {
     ex === 'index.html,css/style.css,script.js' ? ok('files: paths from fence info') : bad(`files: got ${ex}`);
     const fb = F.extractFiles('```html\n<p>x</p>\n```\n```css\np{}\n```').map((f) => f.path).join(',');
     fb === 'index.html,style.css' ? ok('files: default names when model gives none') : bad(`files fallback: ${fb}`);
+    // small models: the path in its own block, or on the line above the block
+    const sm = F.extractFiles('Setting up.\n```jsx\nsrc/App.jsx\n```\n```javascript\nexport default 1;\n```\n**style.css**\n```css\np{}\n```\n### File: data/dogs.js\n```js\nexport const d = [];\n```').map((f) => f.path).join(',');
+    sm === 'src/App.jsx,style.css,data/dogs.js' ? ok('files: labels small models put next to the code') : bad(`files labels: ${sm}`);
+    const keep = F.extractFiles('Run this:\n```bash\nnpm test\n```\n```html index.html\n<p></p>\n```').map((f) => f.path).join(',');
+    keep === 'index.html' ? ok('files: ordinary one-line blocks are not labels') : bad(`files one-line: ${keep}`);
     F.extractFiles('```js ../../evil.js\nx\n```\n```js C:/Windows/x.js\ny\n```').length === 0 ? ok('files: refuses paths outside the project') : bad('files: unsafe path accepted');
     try { F.safeJoin('C:/proj', '../x'); bad('safeJoin escape'); } catch { ok('files: safeJoin blocks escapes'); }
     const A = require(path.join(ai, 'src', 'agent.js'));

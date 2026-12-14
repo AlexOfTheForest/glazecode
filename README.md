@@ -15,6 +15,11 @@
   <a href="https://ko-fi.com/AlexOfTheForest"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white"></a>
 </p>
 
+<p align="center">
+  <a href="docs/glazecode-showcase.mp4"><img src="docs/showcase-poster.jpg" width="760" alt="Glazecode in 90 seconds: first start, the Agent building a page on a local model, settings, GitHub"></a><br>
+  <sub>90 seconds, recorded in the app. The AI here is llama3.1:8b running on the same PC.</sub>
+</p>
+
 ---
 
 ## Why

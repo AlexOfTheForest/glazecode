@@ -74,13 +74,28 @@ function parseInfo(info) {
   return { lang: parts[0], file: PATH_RE.test(parts[1]) ? parts[1] : '' };
 }
 
+// A line that is only a file path, the way small models like to label code:
+// "src/App.jsx", "**style.css**", "`index.html`", "### File: script.js", "index.html:"
+const LABEL_RE = /^\s*(?:#{1,6}\s*)?(?:\d+[.)]\s*)?(?:file(?:name)?\s*:?\s*)?[*_`"']*([\w@.\-/\\]+\.\w{1,10})[*_`"']*\s*:?\s*$/i;
+const labelOf = (line) => { const m = (line || '').match(LABEL_RE); return m && PATH_RE.test(m[1]) ? m[1] : ''; };
+
 /** All complete code blocks in a markdown answer. */
 function codeBlocks(md) {
   const text = md.replace(/^\s*<think>[\s\S]*?<\/think>/, '');
   const out = [];
   const re = /```([^\n`]*)\n([\s\S]*?)\n?```/g;
-  let m;
-  while ((m = re.exec(text))) out.push({ ...parseInfo(m[1]), content: m[2] });
+  let m, last = 0, pending = '';
+  while ((m = re.exec(text))) {
+    const b = { ...parseInfo(m[1]), content: m[2] };
+    const before = text.slice(last, m.index).trim();
+    last = re.lastIndex;
+    // a block that holds nothing but a path labels the block after it
+    const only = b.content.trim();
+    if (!only.includes('\n') && labelOf(only) && !b.file) { pending = labelOf(only); continue; }
+    if (!b.file) b.file = (!before && pending) || labelOf(before.split('\n').pop()) || '';
+    pending = '';
+    out.push(b);
+  }
   return out;
 }
 

@@ -97,3 +97,7 @@ svg.i { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-widt
 .proj .folder svg.i { width: 14px; height: 14px; }
 .btn svg.i { width: 12px; height: 12px; }
 .icon.think { animation: none; color: var(--accent); opacity: .6; }
+
+/* gc-focus: the editor gives webviews an orange focus outline; keep ours, and only for the keyboard */
+a:focus, button:focus, [tabindex]:focus { outline: none; }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #a585f280; outline-offset: 1px; }

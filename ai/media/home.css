@@ -79,3 +79,7 @@ footer input { accent-color: var(--accent); margin: 0; }
 }
 @keyframes pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* gc-focus: the editor gives webviews an orange focus outline; keep ours, and only for the keyboard */
+a:focus, button:focus, [tabindex]:focus { outline: none; }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #a585f280; outline-offset: 1px; }

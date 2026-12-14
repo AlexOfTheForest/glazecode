@@ -289,3 +289,7 @@ textarea::placeholder { color: #5c5750; }
 .pill.team .ico { color: #7fb8c4; }
 .msg .who.role { color: #7fb8c4; }
 .msg.step.review .sn { color: #7fb8c4; }
+
+/* gc-focus: the editor gives webviews an orange focus outline; keep ours, and only for the keyboard */
+a:focus, button:focus, [tabindex]:focus { outline: none; }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #a585f280; outline-offset: 1px; }

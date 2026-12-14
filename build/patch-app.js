@@ -89,6 +89,7 @@ if (fs.existsSync(jsPath)) {
     ['workbench.activityBar.location', /default:"default"/, 'default:"top"'],
     ['window.menuBarVisibility', /default:\w+\?"compact":"classic"/, 'default:"compact"'],
     ['workbench.layoutControl.enabled', /default:!0/, 'default:!1'],
+    ['workbench.secondarySideBar.defaultVisibility', /default:"visibleInWorkspace"/, 'default:"hidden"'], // the right side only holds the editor's own Copilot chat
   ];
   for (const [key, from, to] of DEFAULTS) {
     let changed = 0;

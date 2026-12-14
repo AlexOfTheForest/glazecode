@@ -84,29 +84,35 @@
   }
 
   // ---------- 3. the tour ----------
+  // A small drawing of Glazecode itself: cards on a dark frame, chat in the left card, editor on the right.
   function mini() {
+    const sw = ['<path d="M4 2.5h5l3 3v8H4z"/>', '<circle cx="7" cy="7" r="3.5"/><path d="M9.5 9.5 13 13"/>', '<circle cx="5" cy="4" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="11" cy="6" r="1.5"/><path d="M5 5.5v5M11 7.5c0 2-6 1.5-6 3"/>', '<rect x="3" y="3" width="4" height="4"/><rect x="9" y="3" width="4" height="4"/><rect x="3" y="9" width="4" height="4"/><rect x="9" y="9" width="4" height="4"/>', '<rect x="3" y="3" width="6" height="8"/><rect x="7" y="5" width="6" height="8"/>', '<circle cx="5" cy="4" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="11" cy="4" r="1.5"/><path d="M5 5.5v5M11 5.5c0 3-6 2-6 5"/>'];
     return `
       <div class="mini">
-        <div class="m-act"><i></i><i></i><i></i></div>
-        <div class="m-side"><div class="m-h"></div><div class="m-f"></div><div class="m-f s"></div><div class="m-f"></div><div class="m-f s"></div></div>
-        <div class="m-mid">
-          <div class="m-editor" data-spot="editor">
-            <div class="m-tab"><span>index.html</span><span class="m-keep">Keep</span><span class="m-undo">Undo</span></div>
-            <div class="m-line"></div><div class="m-line w6"></div><div class="m-line add"></div><div class="m-line add w7"></div><div class="m-line del w5"></div><div class="m-line w8"></div><div class="m-line w4"></div>
-            <div class="m-preview" data-spot="preview"><div class="pv-bar"></div><div class="pv-hero"></div><div class="pv-row"><i></i><i></i><i></i></div></div>
+        <div class="m-title"><span class="m-mark"></span><span class="m-word">glazecode</span><span class="m-search">my-website</span><span class="m-gear"></span></div>
+        <div class="m-body">
+          <div class="m-card m-side" data-spot="chat">
+            <div class="m-switch"><span class="m-burger"><i></i><i></i><i></i></span><span class="m-seg">${sw.map((d, i) => `<i class="${i === 4 ? 'on' : ''}"><svg viewBox="0 0 16 16">${d}</svg></i>`).join('')}</span></div>
+            <div class="m-vtitle">Chat</div>
+            <div class="m-msg u"></div><div class="m-msg a"></div><div class="m-msg a s"></div>
+            <div class="m-pop" data-pop="mode"><b>Agent</b><b>Ask</b><b>Team</b><b class="own">Reviewer</b></div>
+            <div class="m-pop" data-pop="model"><b>${esc(model || 'qwen2.5-coder:7b')}</b><b>claude-sonnet</b><b>gpt-5</b></div>
+            <div class="m-pop" data-pop="slash"><b>/compact</b><b>/clear</b><b>/team</b></div>
+            <div class="m-comp" data-spot="input">
+              <div class="m-in"><span class="caret"></span></div>
+              <div class="m-pills"><span class="m-pill" data-spot="mode"><svg viewBox="0 0 16 16"><path d="M6 4.5 2.5 8 6 11.5M10 4.5 13.5 8 10 11.5"/></svg>Agent</span><span class="m-pill mono" data-spot="model"><i class="m-dot"></i>${esc(model || 'qwen2.5-coder')}</span><span class="m-send"></span></div>
+            </div>
           </div>
-          <div class="m-log" data-spot="log"><span>AI traffic log</span><div class="m-line w8"></div><div class="m-line w5"></div></div>
-        </div>
-        <div class="m-chat" data-spot="chat">
-          <div class="m-msg u"></div><div class="m-msg a"></div><div class="m-msg a s"></div>
-          <div class="m-pop" data-pop="mode"><b>Agent</b><b>Ask</b><b class="own">Reviewer</b></div>
-          <div class="m-pop" data-pop="model"><b>qwen2.5-coder:7b</b><b>claude-sonnet</b><b>gpt-5</b></div>
-          <div class="m-pop" data-pop="slash"><b>/compact</b><b>/clear</b><b>/ask</b></div>
-          <div class="m-comp" data-spot="input">
-            <div class="m-in"><span class="caret"></span></div>
-            <div class="m-pills"><span class="m-pill" data-spot="mode"><svg viewBox="0 0 16 16"><path d="M6 4.5 2.5 8 6 11.5M10 4.5 13.5 8 10 11.5"/></svg>Agent</span><span class="m-pill mono" data-spot="model"><i class="m-dot"></i>${esc(model || 'qwen2.5-coder')}</span></div>
+          <div class="m-right">
+            <div class="m-card m-editor" data-spot="editor">
+              <div class="m-tabs"><span class="m-tab">index.html</span><span class="m-tab dim">style.css</span><span class="m-keep">Keep</span><span class="m-undo">Undo</span></div>
+              <div class="m-code"><div class="m-line"></div><div class="m-line w6"></div><div class="m-line add"></div><div class="m-line add w7"></div><div class="m-line del w5"></div><div class="m-line w8"></div><div class="m-line w4"></div></div>
+              <div class="m-preview" data-spot="preview"><div class="pv-bar"></div><div class="pv-hero"></div><div class="pv-row"><i></i><i></i><i></i></div></div>
+            </div>
+            <div class="m-card m-log" data-spot="log"><span>AI traffic log</span><div class="m-line w8"></div><div class="m-line w5"></div></div>
           </div>
         </div>
+        <div class="m-status"><span class="m-err">⊗ 0</span><span class="m-model">${esc(model || 'qwen2.5-coder')}</span></div>
       </div>`;
   }
 

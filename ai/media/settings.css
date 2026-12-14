@@ -310,3 +310,7 @@ h2 { margin: 6px 0 10px 4px; font: 600 15px/1.2 var(--vscode-font-family, 'Segoe
 .ext-steps small { color: var(--muted); font-size: 11.5px; line-height: 1.45; flex: 1; margin-bottom: 8px; }
 .ext-steps .btn { align-self: flex-start; }
 @media (max-width: 640px) { .ext-steps { grid-template-columns: 1fr; } }
+
+/* gc-focus: the editor gives webviews an orange focus outline; keep ours, and only for the keyboard */
+a:focus, button:focus, [tabindex]:focus { outline: none; }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #a585f280; outline-offset: 1px; }
