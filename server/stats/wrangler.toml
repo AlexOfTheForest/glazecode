@@ -9,5 +9,5 @@ enabled = false
 [[d1_databases]]
 binding = "DB"
 database_name = "glazecode-stats"
-# Filled in by "npx wrangler d1 create glazecode-stats" (see README.md).
-database_id = ""
+# From "npx wrangler d1 create glazecode-stats" (see README.md).
+database_id = "dfd2361c-2150-4e80-92e0-c2ae96081b16"

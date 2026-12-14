@@ -46,7 +46,7 @@ While the setting is off, nothing is counted at all. When you turn it off, count
 
 To a small server we run on Cloudflare Workers ([source code](server/stats)). It adds each count to a total per day, version and name, and keeps nothing else: no IP addresses, no headers and no request logs. Cloudflare handles the connection like for any website; see the [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/).
 
-The totals are public, so anyone can see the same numbers we use.
+The totals are public, so anyone can see the same numbers we use: [glazecode-stats.glazecode.workers.dev/v1/totals](https://glazecode-stats.glazecode.workers.dev/v1/totals).
 
 Builds of Glazecode that you make yourself don't send anything unless you set `statsUrl` in `brand.json`.
 

@@ -11,5 +11,5 @@
   "support": {
     "kofi": "AlexOfTheForest"
   },
-  "statsUrl": ""
+  "statsUrl": "https://glazecode-stats.glazecode.workers.dev/v1/counts"
 }
