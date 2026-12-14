@@ -7,16 +7,19 @@
 
   // ---------- the page, described as data ----------
   const SECTIONS = [
-    { id: 'setup', title: 'AI setup', icon: '✦', rows: [{ kind: 'local' }, { kind: 'cloud' }] },
-    { id: 'model', title: 'Model', icon: '◆', rows: [
+    { id: 'setup', title: 'AI setup', icon: '<svg viewBox="0 0 16 16"><path d="M5.5 2.5v3M10.5 2.5v3M4 5.5h8v2.5a4 4 0 0 1-8 0zM8 12v1.5"/></svg>', rows: [{ kind: 'local' }, { kind: 'cloud' }] },
+    { id: 'agents', title: 'Agents', icon: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5c.6-2.5 2.4-3.8 4.5-3.8s3.9 1.3 4.5 3.8"/></svg>', rows: [{ kind: 'agents' }, { kind: 'team' }] },
+    { id: 'extensions', title: 'Extensions', icon: '<svg viewBox="0 0 16 16"><path d="M6.5 2.5h3v2a1.5 1.5 0 0 0 3 0v-.5h1v3.5h-2a1.5 1.5 0 0 0 0 3h2v3.5H10v-2a1.5 1.5 0 0 0-3 0v2H2.5V10h1a1.5 1.5 0 0 0 0-3h-1V2.5h4z"/></svg>', rows: [{ kind: 'extensions' }] },
+  { id: 'model', title: 'Model', icon: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2"/></svg>', rows: [
       { kind: 'status' },
+      { kind: 'connections' },
       { key: 'apiType', label: 'API style', desc: 'Most self-hosted servers (Ollama, LM Studio, vLLM, llama.cpp) speak the OpenAI style.', type: 'seg', options: [['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic']] },
       { key: 'baseUrl', label: 'Server address', desc: 'The base URL of your model server, usually ending in /v1.', type: 'text', placeholder: 'http://localhost:11434/v1', mono: true },
       { key: 'chatModel', label: 'Chat model', desc: 'The model that answers in the chat and builds projects.', type: 'text', placeholder: 'e.g. qwen2.5-coder:14b', mono: true, button: ['Pick…', 'glazecode.configureModel'] },
       { key: 'temperature', label: 'Creativity', desc: 'Low is precise and repeatable, high is more varied. 0.2 suits code.', type: 'range', min: 0, max: 1, step: 0.05, fmt: (v) => v.toFixed(2) },
       { key: 'maxTokens', label: 'Longest answer', desc: 'Upper limit per reply, in tokens. Cut-off answers continue automatically.', type: 'range', min: 512, max: 32768, step: 512, fmt: (v) => v.toLocaleString() },
     ] },
-    { id: 'build', title: 'Building', icon: '▲', rows: [
+    { id: 'build', title: 'Building', icon: '<svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M4 13.5V8l4-3 4 3v5.5M6.5 13.5V10h3v3.5"/></svg>', rows: [
       { key: 'agent.stepByStep', label: 'Step-by-step mode', type: 'seg', options: [['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']], descs: {
         auto: 'New websites, apps and long requests get a short plan first, then are built one small step at a time. Small requests are answered directly.',
         always: 'Every request gets a plan first, then is built step by step.',
@@ -27,27 +30,28 @@
       { key: 'agent.autoRepair', label: 'Repair errors automatically', desc: 'After building, check the editor, the browser console and the dev server, and let the AI fix what it finds (up to 3 times).', type: 'toggle' },
       { key: 'maxContextChars', label: 'Project context', desc: 'How much of your project the AI sees with each message. More context is slower on small models.', type: 'range', min: 4000, max: 120000, step: 2000, fmt: (v) => `${Math.round(v / 1000)}k chars` },
     ] },
-    { id: 'complete', title: 'Autocomplete', icon: '⌁', rows: [
+    { id: 'complete', title: 'Autocomplete', icon: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h6M3 11.5h3.5"/><path d="M11 9.5v4"/></svg>', rows: [
       { key: 'autocomplete.enabled', label: 'Suggest code while typing', desc: 'Grey inline suggestions; press Tab to accept.', type: 'toggle' },
       { key: 'autocomplete.mode', label: 'How to ask', desc: 'Fill-in-the-middle is faster and better if your model supports it (most coder models do).', type: 'seg', options: [['fim', 'Fill-in-the-middle'], ['chat', 'Chat']] },
       { key: 'autocomplete.model', label: 'Autocomplete model', desc: 'Leave empty to use the chat model. A small, fast model works best.', type: 'text', placeholder: 'same as chat model', mono: true },
       { key: 'autocomplete.debounceMs', label: 'Wait before suggesting', desc: 'Pause after your last keystroke before asking the model.', type: 'range', min: 100, max: 1500, step: 50, fmt: (v) => `${v} ms` },
     ] },
-    { id: 'privacy', title: 'Privacy & data', icon: '◎', rows: [
+    { id: 'privacy', title: 'Privacy & data', icon: '<svg viewBox="0 0 16 16"><path d="M8 2.2 13 4v4c0 3-2.2 5-5 5.8C5.2 13 3 11 3 8V4z"/></svg>', rows: [
       { kind: 'note', html: 'Glazecode has no account, no telemetry and no server of its own. Requests go only to the model server you set above.' },
       { key: 'log.saveToDisk', label: 'Keep a traffic log', desc: 'Save every request to your model server in a local file, with API keys removed, so you can check what was sent.', type: 'toggle', buttons: [['Open log', 'glazecode.openLog'], ['Open file', 'glazecode.openLogFile']] },
       { key: 'log.includeAutocomplete', label: 'Log autocomplete requests too', desc: 'These are frequent; turn off to keep the log short.', type: 'toggle' },
       { kind: 'chats' },
     ] },
-    { id: 'app', title: 'App', icon: '●', rows: [
+    { id: 'app', title: 'App', icon: '<svg viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/></svg>', rows: [
       { kind: 'support' },
+      { key: 'language', label: 'Language', desc: 'For the welcome, the tour and the AI\'s answers. Editor menus: pick it again in the tour to download them.', type: 'select', options: [['', 'Same as I write'], ['en', 'English'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'], ['it', 'Italiano'], ['pt-br', 'Português (Brasil)'], ['pl', 'Polski'], ['cs', 'Čeština'], ['ru', 'Русский'], ['tr', 'Türkçe'], ['ja', '日本語'], ['ko', '한국어'], ['zh-cn', '简体中文']], buttons: [['Show the tour again', 'glazecode.welcome']] },
       { key: 'home.showOnStartup', label: 'Show Home when Glazecode starts', type: 'toggle' },
       { key: 'update.checkAutomatically', label: 'Check for updates', desc: 'Looks at the Glazecode releases on GitHub once a day. Updates are only installed when you click Install.', type: 'toggle', buttons: [['Check now', 'glazecode.checkForUpdates']] },
       { kind: 'links', title: 'Look', items: [['Color theme…', 'workbench.action.selectTheme'], ['File icons…', 'workbench.action.selectIconTheme']] },
       { kind: 'links', title: 'Editor tools', items: [['Command Palette', 'workbench.action.showCommands'], ['Extensions', 'workbench.view.extensions'], ['Keyboard shortcuts', 'workbench.action.openGlobalKeybindings'], ['Snippets', 'workbench.action.openSnippets'], ['Tasks', 'workbench.action.tasks.runTask'], ['Profiles', 'workbench.profiles.actions.manageProfiles']] },
       { kind: 'links', title: 'Every setting', items: [['All editor settings', 'workbench.action.openSettings'], ['Edit settings.json', 'workbench.action.openSettingsJson']] },
     ] },
-    { id: 'advanced', title: 'Advanced', icon: '⋯', rows: [
+    { id: 'advanced', title: 'Advanced', icon: '<svg viewBox="0 0 16 16"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.4"/><circle cx="10" cy="11" r="1.4"/></svg>', rows: [
       { key: 'systemPrompt', label: 'Custom instructions', desc: 'Replaces Glazecode\'s built-in instructions for the chat. Leave empty to use the default.', type: 'area', placeholder: 'Glazecode default' },
     ] },
   ];
@@ -105,6 +109,14 @@
     const p = (v - row.min) / (row.max - row.min);
     inp.style.setProperty('--p', Math.max(0, Math.min(1, p)));
     $('output', box).textContent = row.fmt ? row.fmt(v) : v;
+  }
+
+  function select(row) {
+    const box = document.createElement('div');
+    box.className = 'field select';
+    box.innerHTML = `<select>${row.options.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
+    $('select', box).onchange = (e) => send({ type: 'set', key: row.key, value: e.target.value });
+    return box;
   }
 
   function text(row, area) {
@@ -202,6 +214,35 @@
       return el;
     }
     if (row.kind === 'local') return localRow(el);
+    if (row.kind === 'agents') {
+      el.className = 'row agents';
+      el.innerHTML = `<div class="txt"><div class="label">Your own agents</div><div class="desc">An agent is the chat with a job: a name, standing instructions and, if you like, its own model. Pick it from the mode menu under the chat box. <b>Agent</b> ones build and edit files, <b>Ask</b> ones only answer.</div></div>
+        <div class="ag-list" id="agList"></div>
+        <div class="ag-add"><button class="btn primary small" data-agnew>+ New agent</button><span class="ag-or">or start from</span><span id="agStarters"></span></div>`;
+      return el;
+    }
+    if (row.kind === 'extensions') {
+      el.className = 'row extensions';
+      el.innerHTML = `<div class="txt"><div class="label">Make Glazecode your own</div><div class="desc">Extensions add agents and /commands to the chat, or anything else the editor can do. They are plain JavaScript: start from a working example, change it, install it with one click, and share it as a file or on the extension store.</div></div>
+        <div class="ext-steps">
+          <div><b>1</b><span>Start one</span><small>A small working extension in its own folder, opened in a new window.</small><button class="btn small primary" data-cmd="glazecode.newExtension">New extension</button></div>
+          <div><b>2</b><span>Try it</span><small>Packs the open extension folder and installs it here.</small><button class="btn small" data-cmd="glazecode.installMyExtension">Install my extension</button></div>
+          <div><b>3</b><span>Get more</span><small>Extensions other people made for Glazecode.</small><button class="btn small" data-cmd="glazecode.findExtensions">Find extensions</button></div>
+        </div>
+        <p class="fine">Tip: the <b>Extension builder</b> agent (Agents → start from) writes extensions for you.</p>`;
+      return el;
+    }
+    if (row.kind === 'team') {
+      el.className = 'row team';
+      el.innerHTML = `<div class="txt"><div class="label">Team</div><div class="desc">Pick <b>Team</b> in the mode menu and several AIs share the work: a planner splits it into steps, builders write the code step by step, and a reviewer checks the finished project and fixes what it finds. Each can be a different model, for example a cheap fast one for building and a strong one for reviewing.</div></div>
+        <div class="team-grid" id="teamGrid"></div>`;
+      return el;
+    }
+    if (row.kind === 'connections') {
+      el.className = 'row conns';
+      el.innerHTML = '<div class="txt"><div class="label">Your models</div><div class="desc">Every server you connected. Switch between them with the model menu under the chat box.</div></div><div class="conn-list" id="connList"></div>';
+      return el;
+    }
     if (row.kind === 'cloud') return cloudRow(el);
     if (row.kind === 'note') { el.className = 'row note'; el.innerHTML = row.html; return el; }
     if (row.kind === 'chats') {
@@ -216,7 +257,7 @@
 
     el.className = 'row' + (row.type === 'area' || row.type === 'range' ? ' wide' : '');
     el.innerHTML = `<div class="txt"><div class="label">${esc(row.label)}</div><div class="desc">${esc(row.desc || '')}</div></div>`;
-    const ctl = row.type === 'toggle' ? toggle(row) : row.type === 'seg' ? seg(row) : row.type === 'range' ? range(row) : text(row, row.type === 'area');
+    const ctl = row.type === 'select' ? select(row) : row.type === 'toggle' ? toggle(row) : row.type === 'seg' ? seg(row) : row.type === 'range' ? range(row) : text(row, row.type === 'area');
     ctl.classList.add('ctl');
     if (row.type === 'text' && row.button) {
       const wrap = document.createElement('div'); wrap.className = 'ctl inline';
@@ -238,7 +279,8 @@
       if (!rowEls.has(row.key)) continue;
       const el = rowEls.get(row.key);
       const ctl = $('.switch, .seg, .range, .field', el);
-      if (row.type === 'toggle') paintToggle(ctl, v[row.key]);
+      if (row.type === 'select') $('select', el).value = v[row.key] ?? '';
+      else if (row.type === 'toggle') paintToggle(ctl, v[row.key]);
       else if (row.type === 'seg') paintSeg(ctl, v[row.key], row);
       else if (row.type === 'range') paintRange(ctl, Number(v[row.key]), row);
       else { const i = $('input, textarea', ctl); if (document.activeElement !== i) i.value = v[row.key] ?? ''; }
@@ -373,7 +415,7 @@
     busy = false;
     stagesSeen = [];
     lastResult = m.cancelled && !m.text ? '' : m.ok
-      ? `<div class="done-big"><span class="tick">✓</span><div><b>All set.</b> ${esc(m.text)}<br><span class="fine">Open the chat and ask for something, like "make a website about my dog".</span></div></div>`
+      ? `<div class="done-big"><span class="tick"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg></span><div><b>All set.</b> ${esc(m.text)}<br><span class="fine">Open the chat and ask for something, like "make a website about my dog".</span></div></div>`
       : `<div class="su-msg ${m.cancelled ? '' : 'bad'}">${esc(m.text)}</div>`;
     if (scanData) renderScan();
     if (m.ok) send({ type: 'scan' });
@@ -412,7 +454,7 @@
       const active = host && host === new URL(p.baseUrl).host;
       return `<div class="cloud${active ? ' active' : ''}">
         <div class="c-top"><span class="mark${p.icon ? ' logo' : ''}" data-c="${esc((p.icon && p.icon.bg) || p.color)}">${logo(p) || esc(p.mark)}</span><div><b>${esc(p.name)}</b>${active ? '<em>connected</em>' : ''}<p>${esc(p.note)}</p></div></div>
-        <div class="c-btns"><button class="btn small" data-key="${p.id}">Get a key ↗</button><button class="btn small ${active ? '' : 'primary'}" data-connect="${p.id}">${active ? 'Change' : 'Connect'}</button></div>
+        <div class="c-btns"><button class="btn small" data-key="${p.id}">Get a key<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small ${active ? '' : 'primary'}" data-connect="${p.id}">${active ? 'Change' : 'Connect'}</button></div>
         ${st.text ? `<div class="c-st ${st.busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text)}</div>` : ''}
       </div>`;
     }).join('');
@@ -444,6 +486,121 @@
     if (c) { press(c); send({ type: 'cloudConnect', id: c.dataset.connect }); }
   });
 
+  // ---------- agents ----------
+  const STARTERS = [
+    ['Reviewer', 'ask', 'Review the code I show you for bugs, security problems and unclear parts. Point to the exact lines and suggest a fix for each. Say clearly when something is fine.'],
+    ['Tester', 'agent', 'Write tests for the code I point to. Use the test framework the project already has; if there is none, pick the most common one for this stack and set it up. Cover edge cases.'],
+    ['Website builder', 'agent', 'Build modern, responsive websites: semantic HTML, clean CSS, mobile first. Use good contrast, alt texts and real-looking content instead of lorem ipsum.'],
+    ['Explainer', 'ask', 'Explain code simply, as if to a beginner. Use short examples and explain every technical word the first time you use it.'],
+    ['Extension builder', 'agent', 'You build Glazecode extensions. A Glazecode extension is a normal editor extension (package.json + extension.js, no build step, no npm packages) with "glazecode.glazecode-ai" in extensionDependencies. In activate(), get the API with: const glaze = await vscode.extensions.getExtension("glazecode.glazecode-ai").activate(); then use glaze.registerAgent({ name, instructions, mode }) and glaze.registerCommand({ name, description, run(args, info) }) (run may return text, which is sent to the chat). Push every returned Disposable to context.subscriptions. Keep "glazecode" in keywords. When done, tell me to click Settings, Extensions, Install my extension.'],
+  ];
+  let agents = [];
+  let agentsKey = '';
+  let saveTimer;
+  const saveAgents = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => send({ type: 'saveAgents', agents }), 350); };
+  const modelChoices = () => (state.connections || []).flatMap((g) => g.models.map((id) => ({ id, server: g.baseUrl, label: `${id} · ${g.name}` })));
+
+  function renderAgents(force) {
+    const key = JSON.stringify(state.agents || []);
+    if (!force && key === agentsKey) return; // don't redraw while typing
+    agentsKey = key;
+    agents = (state.agents || []).map((a) => ({ ...a }));
+    const list = $('#agList');
+    if (!list) return;
+    list.innerHTML = agents.length ? '' : '<div class="ag-empty">No agents yet. Make one below: it only takes a name and a sentence.</div>';
+    agents.forEach((a, i) => list.appendChild(agentCard(a, i)));
+    const used = new Set(agents.map((a) => a.name.toLowerCase()));
+    $('#agStarters').innerHTML = STARTERS.filter(([n]) => !used.has(n.toLowerCase())).map(([n], j) => `<button class="chip-btn" data-agstart="${j}">${esc(n)}</button>`).join('');
+    $('#agStarters').querySelectorAll('[data-agstart]').forEach((b) => { const st = STARTERS.find(([n]) => n === b.textContent); b.onclick = () => addAgent(st[0], st[1], st[2]); });
+  }
+
+  function agentCard(a, i) {
+    const card = document.createElement('div');
+    card.className = 'ag';
+    const opts = modelChoices();
+    const cur = a.model ? `${a.server || ''}|${a.model}` : '';
+    card.innerHTML = `
+      <div class="ag-top">
+        <input class="ag-name" type="text" maxlength="40" spellcheck="false" placeholder="Name">
+        <div class="seg small ag-mode"><button data-m="agent">Agent</button><button data-m="ask">Ask</button></div>
+        <select class="ag-model"><option value="">Uses the current model</option>${opts.map((o) => `<option value="${esc(o.server + '|' + o.id)}">${esc(o.label)}</option>`).join('')}${cur && !opts.some((o) => o.server + '|' + o.id === cur) ? `<option value="${esc(cur)}">${esc(a.model)}</option>` : ''}</select>
+        <button class="ag-del" title="Delete this agent"><svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
+      </div>
+      <textarea class="ag-ins" rows="3" maxlength="8000" placeholder="What should it do? For example: Review my code for bugs and explain each fix."></textarea>`;
+    const name = $('.ag-name', card);
+    const ins = $('.ag-ins', card);
+    name.value = a.name;
+    ins.value = a.instructions || '';
+    $('.ag-model', card).value = cur;
+    const paintSeg = () => card.querySelectorAll('.ag-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === a.mode));
+    paintSeg();
+    name.addEventListener('input', () => { a.name = name.value; if (a.name.trim()) saveAgents(); });
+    ins.addEventListener('input', () => { a.instructions = ins.value; saveAgents(); });
+    card.querySelectorAll('.ag-mode button').forEach((b) => (b.onclick = () => { a.mode = b.dataset.m; paintSeg(); saveAgents(); }));
+    $('.ag-model', card).onchange = (e) => {
+      const v = e.target.value;
+      if (!v) { delete a.model; delete a.server; } else { const k = v.indexOf('|'); a.server = v.slice(0, k); a.model = v.slice(k + 1); }
+      saveAgents();
+    };
+    $('.ag-del', card).onclick = () => { agents.splice(i, 1); saveAgents(); state.agents = agents; renderAgents(true); };
+    return card;
+  }
+
+  function addAgent(name, mode, instructions) {
+    let n = name;
+    for (let k = 2; agents.some((a) => a.name.toLowerCase() === n.toLowerCase()); k++) n = `${name} ${k}`;
+    agents.push({ name: n, mode, instructions });
+    state.agents = agents.map((a) => ({ ...a }));
+    saveAgents();
+    renderAgents(true);
+    const last = $('#agList .ag:last-child .ag-name');
+    if (last) { last.focus(); last.select(); }
+  }
+
+  const ROLES = [['planner', 'Planner', 'splits the request into steps'], ['builder', 'Builders', 'write the code, one step at a time'], ['reviewer', 'Reviewer', 'checks the result and fixes problems']];
+  function renderTeam() {
+    const grid = $('#teamGrid');
+    if (!grid || grid.contains(document.activeElement)) return;
+    const team = state.team || {};
+    const opts = modelChoices();
+    grid.innerHTML = ROLES.map(([id, name, what]) => {
+      const r = team[id] || {};
+      const cur = r.model ? `${r.server || ''}|${r.model}` : '';
+      return `<div class="tr"><div><b>${name}</b><small>${what}</small></div><select data-role="${id}"><option value="">The model in use</option>${opts.map((o) => `<option value="${esc(o.server + '|' + o.id)}">${esc(o.label)}</option>`).join('')}${cur && !opts.some((o) => o.server + '|' + o.id === cur) ? `<option value="${esc(cur)}">${esc(r.model)}</option>` : ''}</select></div>`;
+    }).join('') + `<div class="tr"><div><b>Final review</b><small>skip it to finish faster</small></div><div class="seg small"><button data-review="1">On</button><button data-review="0">Off</button></div></div>`;
+    ROLES.forEach(([id]) => { const r = team[id] || {}; $(`[data-role="${id}"]`, grid).value = r.model ? `${r.server || ''}|${r.model}` : ''; });
+    grid.querySelectorAll('[data-review]').forEach((b) => b.classList.toggle('on', (b.dataset.review === '1') === (team.review !== false)));
+    const save = () => {
+      const t = {};
+      ROLES.forEach(([id]) => { const v = $(`[data-role="${id}"]`, grid).value; if (v) { const k = v.indexOf('|'); t[id] = { server: v.slice(0, k), model: v.slice(k + 1) }; } });
+      t.review = $('[data-review="1"]', grid).classList.contains('on');
+      state.team = t;
+      send({ type: 'saveTeam', team: t });
+    };
+    grid.querySelectorAll('select').forEach((x) => (x.onchange = save));
+    grid.querySelectorAll('[data-review]').forEach((b) => (b.onclick = () => { grid.querySelectorAll('[data-review]').forEach((x) => x.classList.toggle('on', x === b)); save(); }));
+  }
+
+  function renderConnections() {
+    const box = $('#connList');
+    if (!box) return;
+    const list = state.connections || [];
+    box.innerHTML = list.length ? list.map((g) => {
+      let host = g.baseUrl;
+      try { host = new URL(g.baseUrl).host; } catch { /* keep */ }
+      return `<div class="conn${g.current ? ' on' : ''}"><i class="sw" data-c="${esc(g.color || '')}"></i><div class="ci"><b>${esc(g.name)}</b><small>${esc(host)} · ${g.models.length} model${g.models.length === 1 ? '' : 's'}${g.current ? ` · in use: ${esc(g.current)}` : ''}</small></div>${g.current ? '' : `<button class="btn small" data-forget="${esc(g.baseUrl)}">Remove</button>`}</div>`;
+    }).join('') : '<div class="ag-empty">None yet.</div>';
+    box.insertAdjacentHTML('beforeend', '<button class="btn small" data-connmore>+ Connect another</button>');
+    box.querySelectorAll('.sw').forEach((x) => x.style.setProperty('--c', x.dataset.c || 'var(--accent)'));
+  }
+
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-agnew]')) addAgent('My agent', 'agent', '');
+    const fg = e.target.closest('[data-forget]');
+    if (fg) send({ type: 'forgetModel', baseUrl: fg.dataset.forget });
+    if (e.target.closest('[data-connmore]')) send({ type: 'connectMore' });
+  });
+
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (m.type === 'scan') { scanData = m; renderScan(); }
@@ -451,11 +608,11 @@
     if (m.type === 'setupDone') setupDone(m);
     if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
     if (m.type === 'goto') { const s = document.getElementById('sec-' + m.id); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    if (m.type === 'state') { state = m; paint(); renderClouds(); renderSupport(); document.body.classList.add('ready'); }
+    if (m.type === 'state') { const firstAgents = !state.agents; state = m; paint(); renderClouds(); renderSupport(); renderAgents(firstAgents); renderConnections(); renderTeam(); document.body.classList.add('ready'); }
     if (m.type === 'test') {
       const o = $('#testOut');
       o.className = 'test ' + (m.ok ? 'ok' : 'bad');
-      o.textContent = (m.ok ? '✓ ' : '✕ ') + m.text;
+      o.textContent = m.text;
       $('.status .dot').className = 'dot ' + (m.ok ? 'ok' : 'bad');
     }
   });

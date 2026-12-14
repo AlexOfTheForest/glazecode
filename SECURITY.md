@@ -9,6 +9,10 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | When | Where | What | Turn off |
 |---|---|---|---|
 | You chat, edit, or autocomplete | **The model endpoint you configured**, and nowhere else | Your prompt, the file/selection shown in the chat chips, the system prompt | Don't connect a model / `glazecode.autocomplete.enabled` |
+| Team mode, or an agent with its own model | **The servers you connected and picked for that role** (Settings → Agents) | The same as a chat, sent to that server | Leave the roles on "The model in use" |
+| You use the GitHub panel | `api.github.com` | Your GitHub sign-in, and on Publish/Push the project files listed in the panel (never `.env`, keys, `node_modules` or files in `.gitignore`) | Don't sign in to GitHub |
+| You pick GitHub Models as your AI | `models.github.ai` | The same as a chat | Pick another provider |
+| The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
 | You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
 | At startup and every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
 | You click **Update and restart** | `github.com` release assets of this repo | Downloads the installer + `SHA256SUMS.txt` | Don't click it |

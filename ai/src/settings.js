@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const providers = require('./providers');
 const chats = require('./chats');
 const localai = require('./localai');
+const connections = require('./connections');
 
 let panel;
 let pendingSection = null;
@@ -15,6 +16,7 @@ const KEYS = {
   apiType: ['openai', 'anthropic'],
   baseUrl: 'string',
   chatModel: 'string',
+  language: ['', 'en', 'de', 'es', 'fr', 'it', 'pt-br', 'pl', 'cs', 'ru', 'tr', 'ja', 'ko', 'zh-cn'],
   temperature: 'number',
   maxTokens: 'number',
   maxContextChars: 'number',
@@ -40,6 +42,23 @@ function valid(key, value) {
   if (Array.isArray(t)) return t.includes(value);
   if (t === 'number') return typeof value === 'number' && Number.isFinite(value);
   return typeof value === t;
+}
+
+/** Agents from the page: keep only well-formed ones, with sane lengths. */
+function cleanAgents(list) {
+  if (!Array.isArray(list)) return null;
+  const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const seen = new Set();
+  const out = [];
+  for (const a of list.slice(0, 30)) {
+    const name = str(a && a.name, 40).trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const agent = { name, instructions: str(a.instructions, 8000), mode: a.mode === 'ask' ? 'ask' : 'agent' };
+    if (str(a.model, 200)) { agent.model = str(a.model, 200); agent.server = str(a.server, 300); }
+    out.push(agent);
+  }
+  return out;
 }
 
 function show(context, section) {
@@ -83,8 +102,26 @@ function show(context, section) {
         await cfg.update(m.key, undefined, vscode.ConfigurationTarget.Global);
         return;
       case 'test': return test();
+      case 'saveAgents': {
+        const list = cleanAgents(m.agents);
+        if (list) await cfg.update('agents', list.length ? list : undefined, vscode.ConfigurationTarget.Global);
+        return;
+      }
+      case 'saveTeam': {
+        const t = m.team || {};
+        const role = (r) => (r && typeof r.model === 'string' && r.model ? { model: r.model.slice(0, 200), server: String(r.server || '').slice(0, 300) } : undefined);
+        const team = { planner: role(t.planner), builder: role(t.builder), reviewer: role(t.reviewer), review: t.review !== false };
+        await cfg.update('team', JSON.parse(JSON.stringify(team)), vscode.ConfigurationTarget.Global);
+        return;
+      }
+      case 'forgetModel': {
+        if (m.baseUrl === providers.config().baseUrl) return; // the one in use stays
+        await connections.forget(context.globalState, String(m.baseUrl || ''));
+        return pushState(context);
+      }
+      case 'connectMore': return vscode.commands.executeCommand('glazecode.setupAI');
       case 'command': {
-        const allowed = ['glazecode.configureModel', 'glazecode.setApiKey', 'glazecode.openLog', 'glazecode.openLogFile', 'glazecode.checkForUpdates', 'glazecode.chatHistory', 'workbench.action.openSettingsJson', 'workbench.action.selectTheme', 'workbench.action.openSettings', 'workbench.action.showCommands', 'workbench.profiles.actions.manageProfiles', 'workbench.view.extensions', 'workbench.action.openGlobalKeybindings', 'workbench.action.openSnippets', 'workbench.action.tasks.runTask', 'workbench.action.selectIconTheme'];
+        const allowed = ['glazecode.welcome', 'glazecode.newExtension', 'glazecode.installMyExtension', 'glazecode.findExtensions', 'glazecode.configureModel', 'glazecode.setApiKey', 'glazecode.openLog', 'glazecode.openLogFile', 'glazecode.checkForUpdates', 'glazecode.chatHistory', 'workbench.action.openSettingsJson', 'workbench.action.selectTheme', 'workbench.action.openSettings', 'workbench.action.showCommands', 'workbench.profiles.actions.manageProfiles', 'workbench.view.extensions', 'workbench.action.openGlobalKeybindings', 'workbench.action.openSnippets', 'workbench.action.tasks.runTask', 'workbench.action.selectIconTheme'];
         if (allowed.includes(m.command)) return vscode.commands.executeCommand(m.command, ...(m.args || []));
         return;
       }
@@ -117,6 +154,9 @@ async function pushState(context) {
     support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),
     cloud: localai.CLOUD.map(({ prefer, ...p }) => p),
     catalog: localai.CATALOG,
+    agents: cfg.get('agents', []),
+    team: cfg.get('team', {}),
+    connections: connections.menu(context.globalState),
   });
 }
 
@@ -237,6 +277,7 @@ async function cloudConnect(context, id) {
   const cfg = vscode.workspace.getConfiguration('glazecode');
   const set = { apiType: p.apiType, baseUrl: p.baseUrl, chatModel: pick.label, maxContextChars: 60000, 'autocomplete.mode': 'chat', 'autocomplete.model': '' };
   await dropExtraHeaders(cfg);
+  await connections.remember(context.globalState, { apiType: p.apiType, baseUrl: p.baseUrl, model: pick.label, models: sorted.slice(0, 12), maxContextChars: 60000, autocompleteMode: 'chat' });
   for (const [k, v] of Object.entries(set)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
   post({ type: 'cloud', id, ok: true, text: `Connected to ${p.name} · ${pick.label}` });
   pushState(context);

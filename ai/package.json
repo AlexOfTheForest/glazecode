@@ -23,6 +23,11 @@
           "id": "glazecode",
           "title": "Glazecode AI",
           "icon": "media/activity.svg"
+        },
+        {
+          "id": "glazecode-github",
+          "title": "GitHub",
+          "icon": "media/github-activity.svg"
         }
       ]
     },
@@ -40,6 +45,13 @@
           "name": "Project",
           "when": "glazecode.projectOpen",
           "icon": "media/activity.svg"
+        }
+      ],
+      "glazecode-github": [
+        {
+          "type": "webview",
+          "id": "glazecode.github",
+          "name": "GitHub"
         }
       ]
     },
@@ -186,6 +198,41 @@
         "title": "Set up AI (on this PC or in the cloud)",
         "category": "Glazecode",
         "icon": "$(rocket)"
+      },
+      {
+        "command": "glazecode.compactChat",
+        "title": "Compact Chat (summarize to free up room)",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.manageAgents",
+        "title": "Manage Agents",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.welcome",
+        "title": "Welcome and Tour",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.github",
+        "title": "Publish or Push to GitHub",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.newExtension",
+        "title": "New extension",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.installMyExtension",
+        "title": "Install my extension",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.findExtensions",
+        "title": "Find Glazecode extensions",
+        "category": "Glazecode"
       }
     ],
     "menus": {
@@ -437,6 +484,103 @@
           ],
           "markdownDescription": "**Step-by-step mode.** Big requests are first split into a short plan (2–6 steps), then built one small step at a time with the preview after each step. Short replies are faster and survive slow or flaky model servers.",
           "order": 1
+        },
+        "glazecode.agents": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "Your own agents for the chat. Each has a `name`, `instructions`, a `mode` (`agent` writes files, `ask` only answers) and optionally a `model` and `server` it always uses. Easier to edit in Glazecode Settings → Agents.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "ask"
+                ]
+              },
+              "model": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "glazecode.language": {
+          "type": "string",
+          "default": "",
+          "enum": [
+            "",
+            "en",
+            "de",
+            "es",
+            "fr",
+            "it",
+            "pt-br",
+            "pl",
+            "cs",
+            "ru",
+            "tr",
+            "ja",
+            "ko",
+            "zh-cn"
+          ],
+          "markdownDescription": "Language for Glazecode's welcome and tour and for the AI's answers. Empty: the AI answers in the language you write in."
+        },
+        "glazecode.team": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "Team mode: which model plans, builds and reviews. Leave a role empty to use the model in use. Easier in Glazecode Settings → Agents.",
+          "properties": {
+            "planner": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              }
+            },
+            "builder": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              }
+            },
+            "reviewer": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              }
+            },
+            "review": {
+              "type": "boolean",
+              "default": true
+            }
+          }
         }
       }
     },

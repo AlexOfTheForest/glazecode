@@ -161,6 +161,8 @@ const LOOK = {
 const LOOK_VERSIONS = [
   ['glazecode.lookApplied', LOOK],
   ['glazecode.look2Applied', { 'window.menuBarVisibility': 'compact', 'workbench.layoutControl.enabled': false, 'workbench.activityBar.location': 'top' }],
+  // the editor's own chat is for Copilot; without it the right side shows an empty "Chat" panel
+  ['glazecode.look3Applied', { 'chat.disableAIFeatures': true }],
 ];
 
 async function applyLookOnce(context) {
@@ -178,15 +180,4 @@ async function applyLookOnce(context) {
   }
 }
 
-async function maybeWelcome(context) {
-  if (providers.config().chatModel || context.globalState.get('glazecode.welcomed')) return;
-  await context.globalState.update('glazecode.welcomed', true);
-  const pick = await vscode.window.showInformationMessage(
-    'Welcome to Glazecode. Set up an AI model to get started: Glazecode checks your PC and can install a free model that runs on it.',
-    'Set up AI', 'I have a server', 'Later',
-  );
-  if (pick === 'Set up AI') vscode.commands.executeCommand('glazecode.setupAI');
-  if (pick === 'I have a server') configureModel();
-}
-
-module.exports = { configureModel, setApiKey, maybeWelcome, applyLookOnce };
+module.exports = { configureModel, setApiKey, applyLookOnce };

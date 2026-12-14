@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>GitHub panel preview</title>
+<link rel="stylesheet" href="../ai/media/github.css">
+<style>html { background: #1c1b19; } body { width: 300px; margin: 0 auto; border-left: 1px solid #24221f; border-right: 1px solid #24221f; min-height: 100vh; }</style>
+</head><body><div id="app"></div>
+<script src="mock.js"></script>
+<script>
+const user = { login: 'AlexOfTheForest', name: 'Alex', avatar: '' };
+const project = { name: 'dental-clinic-german-react', root: 'C:\\x', hasGit: false };
+const states = {
+  out: { signedIn: false },
+  new: { signedIn: true, user, project, suggestedName: 'dental-clinic-german-react' },
+  linked: { signedIn: true, user, project, link: { owner: 'AlexOfTheForest', repo: 'dental-clinic' }, repo: { url: 'https://github.com/AlexOfTheForest/dental-clinic', private: true, name: 'AlexOfTheForest/dental-clinic' },
+    changes: [{ path: 'src/App.jsx', kind: 'M' }, { path: 'src/components/Team.jsx', kind: 'A' }, { path: 'old.css', kind: 'D' }], skipped: [{ rel: '.env', why: 'secret' }],
+    history: [{ message: 'Add the contact form', when: new Date(Date.now() - 3600e3).toISOString(), url: '' }, { message: 'First version, made with Glazecode', when: new Date(Date.now() - 86400e3).toISOString(), url: '' }] },
+};
+window.__mockHost = (m) => {
+  if (m.type === 'ready') setTimeout(() => __emit({ type: 'state', ...states[new URLSearchParams(location.search).get('s') || 'linked'] }), 100);
+  if (m.type === 'suggest') setTimeout(() => __emit({ type: 'message', text: 'Add the team page and fix the header' }), 800);
+};
+</script>
+<script src="../ai/media/github-ui.js"></script>
+</body></html>

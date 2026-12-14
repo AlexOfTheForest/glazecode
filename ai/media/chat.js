@@ -14,12 +14,31 @@
   ];
   const ARROW_UP = '<svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>';
   const STOP = '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>';
+  const ICON = {
+    agent: '<svg viewBox="0 0 16 16"><path d="M6 4.5 2.5 8 6 11.5M10 4.5 13.5 8 10 11.5"/></svg>',
+    ask: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.2H7l-3 2.6v-2.6H2.5z"/></svg>',
+    team: '<svg viewBox="0 0 16 16"><circle cx="5.5" cy="5.5" r="2"/><circle cx="11" cy="6" r="1.6"/><path d="M1.8 13c.5-2.2 1.9-3.4 3.7-3.4s3.2 1.2 3.7 3.4M9.6 9.8c.4-.2.9-.3 1.4-.3 1.5 0 2.6 1 3 2.9"/></svg>',
+    custom: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5c.6-2.5 2.4-3.8 4.5-3.8s3.9 1.3 4.5 3.8"/></svg>',
+    wrench: '<svg viewBox="0 0 16 16"><path d="M10.4 2.7a3 3 0 0 0-3.7 3.8L2.8 10.4l2.8 2.8 3.9-3.9a3 3 0 0 0 3.8-3.7l-1.9 1.9-2-.6-.6-2z"/></svg>',
+    cont: '<svg viewBox="0 0 16 16"><path d="M3 8h8.5M8.5 4.5 12 8l-3.5 3.5"/></svg>',
+    done: '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+    pause: '<svg viewBox="0 0 16 16"><path d="M6 4.5v7M10 4.5v7"/></svg>',
+    caret: '<svg viewBox="0 0 16 16"><path d="M5 6.5l3 3 3-3"/></svg>',
+    check: '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+    plus: '<svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+  };
+  const COMMANDS = [
+    ['/compact', 'Summarize this chat so the model has room again', 'focus (optional)'],
+    ['/clear', 'Start a new chat'],
+    ['/agent', 'Agent mode: builds and edits files'],
+    ['/ask', 'Ask mode: answers only, never touches files'],
+    ['/team', 'Team mode: plan, build, review'],
+    ['/model', 'Pick another model'],
+  ];
+  let extCommands = [];
 
   const app = $('#app');
   app.innerHTML = `
-    <header class="top">
-      <button class="model" id="model" title="Switch model"><span class="dot"></span><span class="name">no model</span><span class="host"></span></button>
-    </header>
     <main id="scroll">
       <section class="empty" id="empty">
         <h1 id="emptyTitle">Ask about your code</h1>
@@ -34,12 +53,16 @@
     <footer class="composer-wrap">
       <div class="composer" id="composer">
         <div class="chips" id="chips"></div>
-        <textarea id="input" rows="1" placeholder="Ask, or describe a change"></textarea>
+        <textarea id="input" rows="1" placeholder="Describe what to build, or type / for commands"></textarea>
         <div class="row">
-          <span class="hint"><kbd>Enter</kbd> send <kbd>Shift+Enter</kbd> new line</span>
-          <button class="send" id="send" title="Send">${ARROW_UP}</button>
+          <div class="pills">
+            <button class="pill" id="modeBtn" title="Mode (Agent, Ask or one of your agents)"><span class="ico">${ICON.agent}</span><span class="lbl">Agent</span><span class="car">${ICON.caret}</span></button>
+            <button class="pill model off" id="model" title="Model"><span class="dot"></span><span class="name">no model</span><span class="car">${ICON.caret}</span></button>
+          </div>
+          <button class="send" id="send" title="Send (Enter) · new line: Shift+Enter">${ARROW_UP}</button>
         </div>
       </div>
+      <div class="menu" id="menu" role="listbox" hidden></div>
       <div class="sentto" id="sentto"></div>
     </footer>`;
 
@@ -144,7 +167,7 @@
 
   function addUser(text, labels, kind, errors) {
     if (kind === 'repair') {
-      const el = h('div', 'msg resumed repair', `<details><summary>⚒ ${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
+      const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${ICON.wrench}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
       messagesEl.appendChild(el); setEmpty(); toBottom(true); return;
     }
     if (kind === 'step') {
@@ -152,8 +175,12 @@
       const el = h('div', 'msg step', m ? `<span class="sn">step ${m[1]}<i>/${m[2]}</i></span><span class="st">${esc(m[3])}</span>` : esc(text));
       messagesEl.appendChild(el); setEmpty(); toBottom(true); return;
     }
+    if (kind === 'review') {
+      messagesEl.appendChild(h('div', 'msg step review', `<span class="sn">review</span><span class="st">${esc(text)}</span>`));
+      setEmpty(); toBottom(true); return;
+    }
     if (kind === 'continue') {
-      messagesEl.appendChild(h('div', 'msg resumed', `↻ ${esc(text)}`));
+      messagesEl.appendChild(h('div', 'msg resumed', `<span class="gi">${ICON.cont}</span>${esc(text)}`));
       setEmpty(); toBottom(true); return;
     }
     const el = h('div', 'msg user');
@@ -165,7 +192,7 @@
   }
   // ---------- plan card (step-by-step mode) ----------
   let planEl = null;
-  const STEP_ICON = { done: '✓', active: '', paused: '‖', todo: '' };
+  const STEP_ICON = { done: 'done', paused: 'pause' };
   function planCard(live) {
     const el = h('div', 'plan' + (live ? ' planning' : ''), '<div class="plan-head"><span class="pt">planning the steps…</span><span class="pc"></span></div><div class="plan-live"></div><ol class="plan-steps"></ol><div class="plan-foot"></div>');
     messagesEl.appendChild(el); setEmpty(); toBottom(true);
@@ -191,7 +218,7 @@
       }
       const cls = 'ps ' + s.status;
       if (li.className !== cls) li.className = cls; // only a changed step animates
-      $('.pi', li).textContent = STEP_ICON[s.status] || '';
+      $('.pi', li).innerHTML = STEP_ICON[s.status] ? ICON[STEP_ICON[s.status]] : '';
       $('.px', li).textContent = s.text;
     });
     el.style.setProperty('--progress', p.steps.length ? done / p.steps.length : 0);
@@ -323,12 +350,130 @@
     setTimeout(() => sendBtn.classList.remove('launch'), 420);
     send({ type: 'send', text });
   }
-  input.addEventListener('input', autosize);
+  input.addEventListener('input', () => { autosize(); slashMenu(); });
   input.addEventListener('keydown', (e) => {
+    if (!menuEl.hidden && menuKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
   });
   sendBtn.onclick = submit;
-  $('#model').onclick = () => send({ type: 'configure' });
+
+  // ---------- pop-up menus: mode, model, / commands ----------
+  const menuEl = $('#menu');
+  let menuKind = '';
+  let modes = { mode: 'agent', agents: [] };
+  let modelGroups = null;
+  let checking = false;
+
+  function closeMenu() { menuEl.hidden = true; menuKind = ''; $('#modeBtn').classList.remove('open'); $('#model').classList.remove('open'); }
+  function openMenu(kind, html) {
+    menuKind = kind;
+    menuEl.innerHTML = html;
+    menuEl.hidden = false;
+    $('#modeBtn').classList.toggle('open', kind === 'mode');
+    $('#model').classList.toggle('open', kind === 'model');
+    const cur = $('.it.cur', menuEl) || $('.it', menuEl);
+    if (cur) setActive(cur);
+  }
+  function setActive(el) {
+    menuEl.querySelectorAll('.it.act').forEach((x) => x.classList.remove('act'));
+    el.classList.add('act');
+    el.scrollIntoView({ block: 'nearest' });
+  }
+  function menuKey(e) {
+    const items = [...menuEl.querySelectorAll('.it')];
+    const i = items.indexOf($('.it.act', menuEl));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items.length) setActive(items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]);
+      return true;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); closeMenu(); return true; }
+    if ((e.key === 'Enter' || e.key === 'Tab') && i >= 0 && !e.shiftKey) {
+      // Enter on a fully typed command with arguments sends it as it is
+      if (menuKind === 'slash' && e.key === 'Enter' && /^\/\w+\s+\S/.test(input.value)) return false;
+      e.preventDefault(); pick(items[i]); return true;
+    }
+    return false;
+  }
+  function pick(el) {
+    const d = el.dataset;
+    if (d.mode) { send({ type: 'setMode', id: d.mode }); closeMenu(); }
+    else if (d.model) { send({ type: 'useModel', baseUrl: d.server, model: d.model }); closeMenu(); }
+    else if (d.act) { send({ type: d.act }); closeMenu(); }
+    else if (d.cmd) {
+      closeMenu();
+      if (d.cmd === '/model') { input.value = ''; autosize(); showModels(); return; }
+      if (d.arg) { input.value = d.cmd + ' '; input.focus(); autosize(); return; }
+      input.value = ''; autosize();
+      send({ type: 'send', text: d.cmd });
+    }
+    input.focus();
+  }
+  menuEl.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the text box
+  menuEl.addEventListener('click', (e) => { const it = e.target.closest('.it'); if (it) pick(it); });
+  menuEl.addEventListener('mousemove', (e) => { const it = e.target.closest('.it'); if (it && !it.classList.contains('act')) setActive(it); });
+  document.addEventListener('mousedown', (e) => { if (!menuEl.hidden && !e.target.closest('#menu, .pill')) closeMenu(); });
+
+  const item = (attrs, icon, title, desc, cur, tag) => `<div class="it${cur ? ' cur' : ''}" ${attrs}><span class="ico">${icon}</span><span class="tx"><b>${esc(title)}</b>${desc ? `<small>${esc(desc)}</small>` : ''}</span>${tag ? `<span class="tag">${esc(tag)}</span>` : ''}<span class="ck">${cur ? ICON.check : ''}</span></div>`;
+
+  function showModes() {
+    const m = modes.mode;
+    let html = '<div class="mh">Mode</div>'
+      + item('data-mode="agent"', ICON.agent, 'Agent', 'Builds and edits files in your project', m === 'agent')
+      + item('data-mode="ask"', ICON.ask, 'Ask', 'Answers and explains, never touches files', m === 'ask')
+      + item('data-mode="team"', ICON.team, 'Team', 'A planner, builders and a reviewer work on it together', m === 'team');
+    if (modes.agents.length) {
+      html += '<div class="mh">Your agents</div>' + modes.agents.map((a) => item(`data-mode="${esc(a.id)}"`, ICON.custom, a.name, a.desc, m === a.id, a.base === 'ask' ? 'ask' : a.model || (a.from ? 'extension' : ''))).join('');
+    }
+    html += `<div class="sep"></div>` + item('data-act="manageAgents"', ICON.plus, modes.agents.length ? 'Create or edit agents…' : 'Create your own agent…', 'Give it a name, instructions and a model');
+    openMenu('mode', html);
+  }
+
+  function showModels() {
+    checking = true;
+    if (!modelGroups) { openMenu('model', '<div class="mh">Models</div><div class="wait"><span class="spin"></span>loading…</div>'); }
+    else renderModels();
+    send({ type: 'models' });
+  }
+  function renderModels() {
+    let html = '';
+    for (const g of modelGroups) {
+      let host = g.baseUrl;
+      try { host = new URL(g.baseUrl).host; } catch { /* keep */ }
+      html += `<div class="mh"><i class="sw" data-c="${esc(g.color || '')}"></i>${esc(g.name)}<span>${esc(host)}</span></div>`;
+      html += g.models.map((id) => item(`data-model="${esc(id)}" data-server="${esc(g.baseUrl)}"`, '', id, '', g.current === id)).join('') || '<div class="wait">no models found</div>';
+    }
+    if (checking) html += '<div class="wait"><span class="spin"></span>asking your servers which models they have…</div>';
+    html += '<div class="sep"></div>' + item('data-act="connectMore"', ICON.plus, 'Connect another model…', 'On this PC, or a cloud subscription');
+    openMenu('model', html);
+    menuEl.querySelectorAll('.sw').forEach((x) => x.style.setProperty('--c', x.dataset.c || 'var(--accent)'));
+  }
+
+  function slashMenu() {
+    const v = input.value;
+    const m = v.match(/^\/(\w*)$/);
+    if (!m) { if (menuKind === 'slash') closeMenu(); return; }
+    const all = [...COMMANDS, ...extCommands.map((c) => [`/${c.name}`, c.description || 'From an extension', c.arg])];
+    const list = all.filter(([c]) => c.startsWith('/' + m[1].toLowerCase()));
+    if (!list.length) { closeMenu(); return; }
+    openMenu('slash', '<div class="mh">Commands</div>' + list.map(([c, d, arg]) =>
+      `<div class="it" data-cmd="${esc(c)}"${arg ? ' data-arg="1"' : ''}><span class="ico sl">/</span><span class="tx"><b>${c.slice(1)}${arg ? ` <i>${esc(arg)}</i>` : ''}</b><small>${esc(d)}</small></span><span class="ck"></span></div>`).join(''));
+  }
+
+  $('#modeBtn').onclick = () => (menuKind === 'mode' ? closeMenu() : showModes());
+  $('#model').onclick = () => { if (!modelName) { send({ type: 'configure' }); return; } if (menuKind === 'model') closeMenu(); else showModels(); };
+
+  function paintMode() {
+    const id = modes.mode;
+    const a = modes.agents.find((x) => x.id === id);
+    const btn = $('#modeBtn');
+    $('.ico', btn).innerHTML = a ? ICON.custom : id === 'ask' ? ICON.ask : id === 'team' ? ICON.team : ICON.agent;
+    $('.lbl', btn).textContent = a ? a.name : id === 'ask' ? 'Ask' : id === 'team' ? 'Team' : 'Agent';
+    btn.classList.toggle('team', id === 'team');
+    btn.classList.toggle('ask', !a && id === 'ask');
+    btn.classList.toggle('own', !!a);
+    input.placeholder = (a ? a.base === 'ask' : id === 'ask') ? 'Ask a question, or type / for commands' : 'Describe what to build, or type / for commands';
+  }
 
   // ---------- host messages ----------
   window.addEventListener('message', ({ data: m }) => {
@@ -338,20 +483,39 @@
         const btn = $('#model');
         btn.classList.toggle('off', !m.model);
         $('.name', btn).textContent = m.model || 'connect a model';
-        $('.host', btn).textContent = m.model ? m.host : '';
+        btn.title = m.model ? `${m.model} on ${m.host}. Click to switch.` : 'Connect a model';
+        if (menuKind === 'model') send({ type: 'models' });
         const st = $('#sentto');
         st.innerHTML = m.model ? `sent only to ${esc(m.host)} · <a data-log>log</a>` : '';
         const a = $('a', st); if (a) a.onclick = () => send({ type: 'openLog' });
         break;
       }
       case 'context': ctx = m; renderChips(); break;
+      case 'modes': modes = { mode: m.mode, agents: m.agents || [] }; extCommands = m.commands || []; paintMode(); if (menuKind === 'mode') showModes(); break;
+      case 'models':
+        modelGroups = m.groups || [];
+        checking = !m.final;
+        if (menuKind === 'model') renderModels();
+        break;
+      case 'compacting': {
+        setBusy(m.on);
+        const old = $('#compacting'); if (old) old.remove();
+        if (m.on) { const n = h('div', 'msg notice', '<div class="text"><span class="spin"></span>Compacting the chat into a summary…</div>'); n.id = 'compacting'; messagesEl.appendChild(n); setEmpty(); toBottom(true); }
+        break;
+      }
       case 'history':
         messagesEl.innerHTML = '';
         m.items.forEach((it, i) => {
-          if (it.role === 'user') return addUser(it.text, it.contextLabels, it.kind, it.errors);
-          if (it.kind === 'plan') { planEl = planCard(false); renderPlan(planEl, planFromText(it.text)); $('.pt', planEl).textContent = 'plan'; return; }
-          const a = addAssistant(it.text);
-          if (it.interrupted && i === m.items.length - 1) addResume(a.el, '');
+          if (it.kind === 'summary-ack') return;
+          if (it.kind === 'summary') {
+            messagesEl.appendChild(h('div', 'msg summary', `<details><summary><span>chat compacted</span><i>the model now reads this summary instead of the messages above</i></summary><div class="prose">${inline(it.text).replace(/\n/g, '<br>')}</div></details>`));
+            return;
+          }
+          const before = messagesEl.children.length;
+          if (it.role === 'user') addUser(it.text, it.contextLabels, it.kind, it.errors);
+          else if (it.kind === 'plan') { planEl = planCard(false); renderPlan(planEl, planFromText(it.text)); $('.pt', planEl).textContent = 'plan'; }
+          else { const a = addAssistant(it.text); if (it.interrupted && i === m.items.length - 1) addResume(a.el, ''); }
+          if (it.compacted) [...messagesEl.children].slice(before).forEach((x) => x.classList.add('old'));
         });
         if (m.items.length && m.items[m.items.length - 1].role === 'user') {
           messagesEl.appendChild(h('div', 'resume', '<span>this message has no answer yet (the request was interrupted)</span><span class="ra"><button class="primary" data-resume="retry">Try again</button></span>'));
@@ -361,6 +525,7 @@
       case 'user': addUser(m.text, m.contextLabels, m.kind, m.errors); break;
       case 'start': {
         current = addAssistant('', false, m.runId);
+        if (m.who) { const w = $('.who', current.el); w.textContent = m.who; w.classList.add('role'); }
         setBusy(true);
         const cur = current;
         cur.t0 = Date.now();
@@ -461,9 +626,11 @@
         break;
       }
       case 'notice': messagesEl.appendChild(h('div', 'msg notice', `<div class="text">${inline(m.text)}</div>`)); toBottom(true); break;
+      case 'prefill': input.value = m.text || ''; autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); break;
       case 'cleared': messagesEl.innerHTML = ''; current = null; setBusy(false); setEmpty(); break;
       case 'focus': input.focus(); break;
       case 'planStart': planEl = planCard(true); setBusy(true); break;
+      case 'planBy': if (planEl) { const pt = $('.pt', planEl); if (pt) pt.textContent = m.who; } break;
       case 'planDelta': if (planEl) { $('.plan-live', planEl).textContent = m.text.replace(/^\s+/, ''); toBottom(); } break;
       case 'planCancel':
         if (planEl && planEl.classList.contains('planning')) planEl.remove();

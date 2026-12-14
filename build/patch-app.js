@@ -82,6 +82,25 @@ if (fs.existsSync(jsPath)) {
   const at = js.indexOf(marker);
   if (at >= 0) js = js.slice(0, at).replace(/\n+$/, ''); // re-runs replace the old section
   js += '\n' + fs.readFileSync(path.join(__dirname, 'workbench.js'), 'utf8');
+  // Stock defaults that make the first second of a new install look like the stock editor. The extension
+  // sets the same values, but extension defaults only apply from the second start on (they are cached).
+  const DEFAULTS = [
+    ['workbench.startupEditor', /default:"welcomePage"/, 'default:"none"'], // Glazecode has its own first-start screen
+    ['workbench.activityBar.location', /default:"default"/, 'default:"top"'],
+    ['window.menuBarVisibility', /default:\w+\?"compact":"classic"/, 'default:"compact"'],
+    ['workbench.layoutControl.enabled', /default:!0/, 'default:!1'],
+  ];
+  for (const [key, from, to] of DEFAULTS) {
+    let changed = 0;
+    for (let i = js.indexOf(`"${key}":{`); i >= 0; i = js.indexOf(`"${key}":{`, i + 1)) {
+      const part = js.slice(i, i + 900);
+      const m = part.match(from);
+      if (!m) continue;
+      js = js.slice(0, i + m.index) + to + js.slice(i + m.index + m[0].length);
+      changed++;
+    }
+    step(changed ? `default changed: ${key}` : `WARNING: default for ${key} not found`);
+  }
   fs.writeFileSync(jsPath, js);
   if (product.checksums && product.checksums[jsRel]) {
     product.checksums[jsRel] = crypto.createHash('sha256').update(fs.readFileSync(jsPath)).digest('base64').replace(/=+$/, '');

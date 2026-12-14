@@ -104,10 +104,12 @@ const anthropicDelta = (j) => (j.type === 'content_block_delta' && j.delta && j.
 /**
  * Stream a chat completion. Yields text chunks.
  * @param {{system?: string, messages: {role: string, content: string}[], model?: string, purpose: string,
- *          signal?: AbortSignal, maxTokens?: number, temperature?: number, stop?: string[], onRequest?: (entry) => void}} opts
+ *          signal?: AbortSignal, maxTokens?: number, temperature?: number, stop?: string[], onRequest?: (entry) => void,
+ *          server?: {apiType: string, baseUrl: string, extraHeaders?: object}}} opts
+ * `server` sends this one request to another connected server (Team mode); the key is looked up for that address.
  */
 async function* streamChat(opts) {
-  const c = config();
+  const c = opts.server ? { ...config(), extraHeaders: {}, ...opts.server, baseUrl: String(opts.server.baseUrl).replace(/\/+$/, '') } : config();
   const model = opts.model || c.chatModel;
   if (!c.baseUrl || !model) throw new NotConfiguredError();
   const temperature = opts.temperature ?? c.temperature;
@@ -200,7 +202,8 @@ async function completeFim({ prompt, suffix, model, signal, maxTokens = 128, sto
 /** List models offered by an endpoint (GET {baseUrl}/models). */
 async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHeaders) {
   baseUrl = baseUrl.replace(/\/+$/, '');
-  const url = `${baseUrl}/models`;
+  // GitHub Models lists its models in a catalogue next to the inference address
+  const url = baseUrl === 'https://models.github.ai/inference' ? 'https://models.github.ai/catalog/models' : `${baseUrl}/models`;
   const headers = await buildHeaders(apiType, baseUrl, extraHeaders, key);
   delete headers['Content-Type'];
   const entry = log.start({ purpose: 'list models', method: 'GET', url, headers });
@@ -211,7 +214,7 @@ async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHe
     } catch (e) { throw friendly(e, url); }
     if (!res.ok) throw await httpError(res, url);
     const j = await res.json();
-    const ids = (j.data || j.models || []).map((m) => m.id || m.name).filter(Boolean).sort();
+    const ids = (Array.isArray(j) ? j : j.data || j.models || []).map((m) => m.id || m.name).filter(Boolean).sort();
     log.finish(entry, { response: ids.join('\n'), status: res.status });
     return ids;
   } catch (e) {

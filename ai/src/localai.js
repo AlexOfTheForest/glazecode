@@ -32,6 +32,7 @@ const CLOUD = [
   { id: 'xai', name: 'xAI (Grok)', mark: 'X', color: '#0b0b0b', apiType: 'openai', baseUrl: 'https://api.x.ai/v1', keyUrl: 'https://console.x.ai', note: 'Grok models from xAI. Pay per use.', prefer: [/grok.*code/i, /grok-4/i, /grok/i] },
   { id: 'groq', name: 'Groq', mark: 'GQ', color: '#f55036', apiType: 'openai', baseUrl: 'https://api.groq.com/openai/v1', keyUrl: 'https://console.groq.com/keys', note: 'Not Grok: a fast host for open models. Free tier with limits.', prefer: [/qwen.*coder/i, /llama.*70b/i] },
   { id: 'mistral', name: 'Mistral', mark: 'M', color: '#fa7000', apiType: 'openai', baseUrl: 'https://api.mistral.ai/v1', keyUrl: 'https://console.mistral.ai/api-keys', note: 'Codestral and Mistral models. Free tier with limits.', prefer: [/codestral/i, /mistral-large/i] },
+  { id: 'github', name: 'GitHub Models', mark: 'GH', color: '#24292f', apiType: 'openai', baseUrl: 'https://models.github.ai/inference', keyUrl: 'https://github.com/settings/personal-access-tokens/new', note: 'Free with a GitHub account, with daily limits. Copilot plans get higher limits. On the token page, allow "Models" (read).', prefer: [/^openai\/gpt-4\.1$/i, /^openai\/gpt-4o$/i, /deepseek-v3/i, /codestral/i, /gpt/i] },
   { id: 'deepseek', name: 'DeepSeek', mark: 'DS', color: '#4d6bfe', apiType: 'openai', baseUrl: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com/api_keys', note: 'Strong at code and inexpensive. Pay per use.', prefer: [/deepseek-chat/i, /coder/i] },
 ];
 

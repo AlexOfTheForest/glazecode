@@ -8,6 +8,8 @@ const setup = require('./setup');
 const status = require('./status');
 const inlineEdit = require('./inlineEdit');
 const home = require('./home');
+const welcome = require('./welcome');
+const { GitHubView } = require('./github');
 const updater = require('./updater');
 const preview = require('./preview');
 const agent = require('./agent');
@@ -15,11 +17,16 @@ const devserver = require('./devserver');
 const save = require('./save');
 const project = require('./project');
 const { ChatViewProvider } = require('./chat');
+const connections = require('./connections');
+const extensions = require('./extensions');
+const extapi = require('./extapi');
 const { AutocompleteProvider } = require('./autocomplete');
 
 function activate(context) {
   log.init(context);
   providers.init(context);
+  connections.init(context);
+  connections.rememberCurrent(context.globalState);
   inlineEdit.register(context);
   preview.register(context);
   agent.register(context);
@@ -34,6 +41,7 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('glazecode.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('glazecode.github', new GitHubView(context, () => chat.root())),
     vscode.languages.registerInlineCompletionItemProvider({ pattern: '**' }, new AutocompleteProvider()),
   );
 
@@ -44,6 +52,14 @@ function activate(context) {
   reg('glazecode.chatHistory', () => chat.showChats());
   reg('glazecode.openSettings', () => settingsPage.show(context));
   reg('glazecode.setupAI', () => settingsPage.show(context, 'setup'));
+  const firstRun = { prefill: (text) => chat.prefill(text), afterFinish: () => home.maybeShowOnStartup(context) };
+  reg('glazecode.github', () => vscode.commands.executeCommand('glazecode.github.focus'));
+  reg('glazecode.welcome', () => welcome.show(context, firstRun));
+  reg('glazecode.manageAgents', () => settingsPage.show(context, 'agents'));
+  reg('glazecode.compactChat', () => chat.compact(''));
+  reg('glazecode.newExtension', () => extensions.newExtension());
+  reg('glazecode.installMyExtension', () => extensions.installOwn());
+  reg('glazecode.findExtensions', () => extensions.findOthers());
   reg('glazecode.inlineEdit', () => inlineEdit.run());
   reg('glazecode.acceptEdit', () => inlineEdit.accept());
   reg('glazecode.rejectEdit', () => inlineEdit.reject());
@@ -64,9 +80,12 @@ function activate(context) {
   status.init(context);
   updater.init(context);
   setup.applyLookOnce(context).then(() => {
-    home.maybeShowOnStartup(context);
-    setup.maybeWelcome(context);
+    // First start: language and tour. Home comes after it, or right away on later starts.
+    if (!welcome.maybeShow(context, firstRun)) home.maybeShowOnStartup(context);
   });
+
+  // what other extensions get from activate()
+  return extapi.create({ prefill: (t) => chat.prefill(t), send: (t) => chat.send(t), root: () => chat.root() });
 }
 
 function deactivate() {}

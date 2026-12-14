@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Welcome preview</title>
+<link rel="stylesheet" href="../ai/media/welcome.css">
+</head><body><div id="app"></div>
+<script src="mock.js"></script>
+<script>
+const LANGS = [['en','English','English'],['de','Deutsch','German'],['es','Español','Spanish'],['fr','Français','French'],['it','Italiano','Italian'],['pt-br','Português (Brasil)','Portuguese'],['pl','Polski','Polish'],['cs','Čeština','Czech'],['ru','Русский','Russian'],['tr','Türkçe','Turkish'],['ja','日本語','Japanese'],['ko','한국어','Korean'],['zh-cn','简体中文','Chinese (Simplified)']];
+window.__mockHost = (m) => {
+  if (m.type === 'ready') setTimeout(() => __emit({ type: 'init', lang: new URLSearchParams(location.search).get('lang') || 'en', langs: LANGS.map(([code, name, en]) => ({ code, name, en })), model: 'qwen2.5-coder:7b', editorLang: 'en' }), 50);
+  if (m.type === 'language') setTimeout(() => __emit({ type: 'menus', restart: m.code !== 'en' }), 1500);
+  console.log('host <-', JSON.stringify(m));
+};
+</script>
+<script src="../ai/media/welcome-i18n.js"></script>
+<script src="../ai/media/welcome.js"></script>
+</body></html>

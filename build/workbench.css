@@ -102,6 +102,19 @@
   top: var(--gc-t); right: var(--gc-r); bottom: var(--gc-b); left: var(--gc-l);
   border: 1px solid #2a2724; border-radius: 10px;
 }
+/* The sidebar holds the ☰ menu, and clipping the whole card would cut its sub-menus off at the edge.
+   So the sidebar card is a rounded layer behind it, and only the views below its header are clipped. */
+.monaco-workbench .part.sidebar {
+  clip-path: none; isolation: isolate; z-index: 2;
+  background-color: transparent !important;
+}
+.monaco-workbench .part.sidebar::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  top: var(--gc-t); right: var(--gc-r); bottom: var(--gc-b); left: var(--gc-l);
+  border-radius: 10px; background-color: var(--vscode-sideBar-background);
+}
+.monaco-workbench .part.sidebar > .title { background-color: transparent !important; }
+.monaco-workbench .part.sidebar > .content { clip-path: inset(0 var(--gc-r) var(--gc-b) var(--gc-l) round 0 0 10px 10px); }
 
 /* Title bar: wordmark, quiet icons, search as a pill */
 .monaco-workbench .part.titlebar > .titlebar-container > .titlebar-left::after {
@@ -203,7 +216,7 @@ body::after {
   62% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; visibility: hidden; transform: translate(-50%, -52%) scale(1.04); }
 }
-.monaco-workbench > .monaco-grid-view { animation: gc-settle .6s cubic-bezier(.2,.8,.2,1) .78s both; }
+.monaco-workbench > .monaco-grid-view { animation: gc-settle .6s cubic-bezier(.2,.8,.2,1) .78s backwards; } /* not "both": a transform left on the layout would trap menus inside it */
 .monaco-workbench > .part.titlebar, .monaco-workbench > .part.statusbar { animation: gc-fade .5s ease .82s both; }
 @keyframes gc-settle { from { opacity: 0; transform: scale(.985) translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes gc-fade { from { opacity: 0; } to { opacity: 1; } }

@@ -243,6 +243,60 @@ const server = http.createServer((req, res) => {
       chat = make([]);
       await chat.send('what does useState do in react?');
       expect(chat.calls.length === 1 && !chat.posts.some((m) => m.type === 'planStart'), 'plan: no planning for a question');
+
+      // Modes, custom agents and /compact
+      chat = make([]);
+      await chat.send('/ask');
+      expect(chat.mode === 'ask' && mem.get('glazecode.chatMode') === 'ask', 'modes: /ask switches to Ask mode and remembers it');
+      await chat.send('make a website about dogs with a breed list and a quiz');
+      expect(chat.calls.length === 1 && !chat.posts.some((m) => m.type === 'planStart'), 'modes: Ask mode never plans or builds step by step');
+      settings.agents = [{ name: 'Reviewer', mode: 'ask', instructions: 'Find bugs.' }, { name: '', mode: 'agent' }];
+      await chat.setMode('custom:Reviewer');
+      expect(chat.currentMode().base === 'ask' && chat.currentMode().agent.instructions === 'Find bugs.' && chat.agents().length === 1, 'agents: a custom agent is picked, nameless ones are ignored');
+      await chat.setMode('custom:Nobody');
+      expect(chat.mode === 'custom:Reviewer', 'agents: unknown agents are refused');
+      delete settings.agents;
+      expect(chat.currentMode().base === 'agent', 'agents: a deleted agent falls back to Agent mode');
+
+      chat = new ChatViewProvider(context);
+      chat.posts = []; chat.post = (m) => chat.posts.push(m); chat.root = () => null; chat.pushContext = () => {};
+      chat.mode = 'ask';
+      chat.messages = [{ role: 'user', content: 'show me an example page' }];
+      global.planReply = 'Like this:\n\n\`\`\`html index.html\n<p>hi</p>\n\`\`\`';
+      await chat.answer(0);
+      expect(chat.posts.some((m) => m.type === 'done') && !chat.posts.some((m) => m.type === 'fileStart' || m.type === 'agentDone'), 'modes: Ask mode writes no files, even for a block with a path');
+
+      chat.messages = [{ role: 'user', content: 'make a dogs site' }, { role: 'assistant', content: 'done: index.html' }, { role: 'user', content: 'make it blue' }, { role: 'assistant', content: 'done: style.css' }];
+      global.planReply = 'Goal: a dogs website. Done so far: index.html, style.css (blue).';
+      await chat.compact('');
+      const sent = chat.apiMessages();
+      expect(sent.length === 2 && sent[0].role === 'user' && /Goal: a dogs website/.test(sent[0].content) && sent[1].role === 'assistant', '/compact: the model gets the summary instead of the old messages');
+      expect(chat.messages.filter((m) => m.compacted).length === 4 && chat.posts.some((m) => m.type === 'history'), '/compact: old messages stay visible in the chat, marked as compacted');
+      // Team mode: plan, build every step, then one review pass
+      global.planReply = '1. Set up the skeleton\n2. Add the breed list';
+      chat = make([]);
+      chat.root = () => __dirname;
+      chat.mode = 'team';
+      settings.team = { builder: { model: 'small-coder' }, reviewer: { model: 'big-coder', server: settings.baseUrl } };
+      await chat.send('make a website about dogs');
+      expect(chat.calls.join(' | ') === 'Step 1/2 · Set up the skeleton | Step 2/2 · Add the breed list | Checking the whole project', 'team: planner, then each builder step, then the reviewer');
+      const tb = await chat.teamTarget('builder');
+      const tr = await chat.teamTarget('reviewer');
+      expect(tb.model === 'small-coder' && !tb.server && tr.model === 'big-coder' && !tr.server && (await chat.teamTarget('planner')).model === undefined, 'team: each role gets its own model, empty roles use the model in use');
+      settings.team = { review: false };
+      chat = make([]); chat.root = () => __dirname; chat.mode = 'team';
+      await chat.send('make a website about cats');
+      expect(!chat.calls.includes('Checking the whole project'), 'team: the final review can be turned off');
+      delete settings.team;
+
+      chat = new ChatViewProvider(context);
+      chat.posts = []; chat.post = (m) => chat.posts.push(m); chat.root = () => null; chat.pushContext = () => {};
+      chat.messages = [{ role: 'user', content: 'make a dogs site' }, { role: 'assistant', content: 'done: index.html' }, { role: 'user', content: 'make it blue' }, { role: 'assistant', content: 'done: style.css' }];
+      global.planReply = 'Goal: a dogs website. Done so far: index.html, style.css (blue).';
+      await chat.compact('');
+      const n = chat.messages.length;
+      await chat.compact('');
+      expect(chat.messages.length === n && chat.posts.some((m) => m.type === 'notice' && /nothing to compact/.test(m.text)), '/compact: a short chat is left alone');
       settings.baseUrl = keepUrl;
     }
   } catch (e) {
@@ -422,6 +476,174 @@ const server = http.createServer((req, res) => {
     } finally {
       fake.close();
       delete process.env.GLAZECODE_TEST_OLLAMA;
+    }
+  }
+
+  // ---------- GitHub panel, against a small in-memory GitHub ----------
+  {
+    console.log('\nGitHub');
+    const http = require('http');
+    const os = require('os');
+    const crypto = require('crypto');
+    const git = { blobs: new Map(), trees: new Map(), commits: new Map(), repos: new Map(), refs: new Map() };
+    const hash = (s) => crypto.createHash('sha1').update(s).digest('hex');
+    const blobSha = (buf) => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+    const commitOf = (key, files, message, parents) => {
+      const tsha = hash(JSON.stringify([...files].sort()));
+      git.trees.set(tsha, new Map(files));
+      const csha = hash(tsha + message + parents.join());
+      git.commits.set(csha, { tree: tsha, message, parents });
+      git.refs.set(key, csha);
+      return csha;
+    };
+    const fakeGh = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const j = body ? JSON.parse(body) : {};
+        const send = (code, data) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+        if (req.headers.authorization !== 'Bearer test-token') return send(401, { message: 'Bad credentials' });
+        const u = new URL(req.url, 'http://x');
+        if (u.pathname === '/user') return send(200, { login: 'tester', name: 'Test User', avatar_url: 'https://avatars.githubusercontent.com/u/1?v=4' });
+        if (u.pathname === '/user/repos' && req.method === 'POST') {
+          const key = `tester/${j.name}`;
+          if (git.repos.has(key)) return send(422, { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });
+          git.repos.set(key, { name: j.name, full_name: key, owner: { login: 'tester' }, private: j.private, default_branch: 'main', html_url: `https://github.com/${key}` });
+          if (j.auto_init) { const b = Buffer.from('# ' + j.name + '\n'); git.blobs.set(blobSha(b), b); commitOf(key, [['README.md', blobSha(b)]], 'Initial commit', []); }
+          return send(201, git.repos.get(key));
+        }
+        const m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)(\/.*)?$/);
+        if (!m || !git.repos.has(m[1])) return send(404, { message: 'Not Found' });
+        const key = m[1]; const rest = m[2] || '';
+        if (!rest) return send(200, git.repos.get(key));
+        if (rest === '/git/ref/heads/main') return git.refs.has(key) ? send(200, { object: { sha: git.refs.get(key) } }) : send(409, { message: 'Git Repository is empty.' });
+        if (rest.startsWith('/git/commits/') && req.method === 'GET') { const c = git.commits.get(rest.slice(13)); return send(200, { sha: rest.slice(13), tree: { sha: c.tree } }); }
+        if (rest.startsWith('/git/trees/')) { const t = git.trees.get(rest.slice(11)); return send(200, { tree: [...t].map(([p, sha]) => ({ path: p, type: 'blob', sha })), truncated: false }); }
+        if (rest === '/git/blobs') { const b = Buffer.from(j.content, 'base64'); git.blobs.set(blobSha(b), b); return send(201, { sha: blobSha(b) }); }
+        if (rest === '/git/trees') {
+          const t = new Map(j.base_tree ? git.trees.get(j.base_tree) : []);
+          for (const e of j.tree) { if (e.sha === null) t.delete(e.path); else t.set(e.path, e.sha); }
+          const tsha = hash(JSON.stringify([...t].sort())); git.trees.set(tsha, t);
+          return send(201, { sha: tsha });
+        }
+        if (rest === '/git/commits') { const csha = hash(j.tree + j.message + j.parents.join()); git.commits.set(csha, { tree: j.tree, message: j.message, parents: j.parents }); return send(201, { sha: csha, html_url: `https://github.com/${key}/commit/${csha}` }); }
+        if (rest === '/git/refs/heads/main' && req.method === 'PATCH') { git.refs.set(key, j.sha); return send(200, {}); }
+        if (rest.startsWith('/commits')) { const out = []; for (let c = git.refs.get(key); c; c = git.commits.get(c).parents[0]) out.push({ sha: c, html_url: '', commit: { message: git.commits.get(c).message, author: { date: new Date().toISOString() } } }); return send(200, out.slice(0, 5)); }
+        if (rest.startsWith('/contents/') && req.method === 'PUT') { const b = Buffer.from(j.content, 'base64'); git.blobs.set(blobSha(b), b); commitOf(key, [[decodeURIComponent(rest.slice(10)), blobSha(b)]], j.message, []); return send(201, {}); }
+        send(404, { message: 'Not Found' });
+      });
+    });
+    await new Promise((r) => fakeGh.listen(0, '127.0.0.1', r));
+    process.env.GLAZECODE_TEST_GITHUB = `http://127.0.0.1:${fakeGh.address().port}`;
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'glaze-gh-'));
+    try {
+      const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(proj, rel)), { recursive: true }); fs.writeFileSync(path.join(proj, rel), text); };
+      put('index.html', '<h1>Hi</h1>\n'); put('style.css', 'body{}\n'); put('.env', 'SECRET=1\n'); put('node_modules/x/index.js', 'x'); put('dist/app.js', 'built'); put('.gitignore', 'dist/\n*.tmp\n'); put('notes.tmp', 'scratch'); put('src/app.js', 'app');
+      const disp = { dispose() {} };
+      const anyFn = () => new Proxy(function () { return disp; }, { get: (f, fk) => (fk === 'prototype' ? {} : anyFn()) });
+      const wrap = (o) => new Proxy(o, { get: (t2, k) => (k in t2 ? (t2[k] && typeof t2[k] === 'object' && !Array.isArray(t2[k]) ? wrap(t2[k]) : t2[k]) : anyFn()) });
+      const loose = wrap({ ...vscodeStub, authentication: { getSession: async () => null } });
+      Module._load = function (req, ...rest) { return req === 'vscode' ? loose : origLoad.call(this, req, ...rest); };
+      delete require.cache[require.resolve('../ai/src/github')];
+      const gh = require('../ai/src/github');
+      Module._load = function (req, ...rest) { return req === 'vscode' ? vscodeStub : origLoad.call(this, req, ...rest); };
+      expect(gh.blobSha(Buffer.from('hello\n')) === 'ce013625030ba8dba906f756967f9e9ca394464a', 'github: file ids match Git\'s');
+      const local = gh.localFiles(proj);
+      const names = [...local.files.keys()].sort().join(',');
+      expect(names === '.gitignore,index.html,src/app.js,style.css', `github: uploads only project files (got ${names})`);
+      expect(local.skipped.some((x) => x.rel === '.env' && x.why === 'secret'), 'github: .env is never uploaded, and the panel says so');
+      const ig = gh.ignoreTest(proj);
+      expect(ig('dist', true) && ig('a/b.tmp', false) && !ig('src/app.js', false), 'github: .gitignore patterns are respected');
+      expect(gh.slug('Zahnarzt Müller – Website!') === 'Zahnarzt-Muller-Website', 'github: repository names are made safe');
+
+      const mem = new Map();
+      const store = new Map([['glazecode.githubToken', 'test-token']]);
+      const ctx = { globalState: { get: (k, d) => (mem.has(k) ? mem.get(k) : d), update: async (k, v) => mem.set(k, v) }, secrets: { get: async (k) => store.get(k), store: async (k, v) => store.set(k, v), delete: async (k) => store.delete(k) }, subscriptions: [], extensionUri: {} };
+      const view = new gh.GitHubView(ctx, () => proj);
+      const posts = [];
+      view.view = { webview: { postMessage: (m) => posts.push(m) } };
+      view.post = (m) => posts.push(m);
+      await view.refresh();
+      const s0 = posts.filter((p) => p.type === 'state').pop();
+      expect(s0 && s0.signedIn && s0.user.login === 'tester' && !s0.link && s0.suggestedName === path.basename(proj), 'github: signed in, project not published yet');
+      await view.onMessage({ type: 'publish', name: 'my site', isPrivate: true });
+      const files = () => [...git.trees.get(git.commits.get(git.refs.get('tester/my-site')).tree).keys()].sort().join(',');
+      expect(files() === '.gitignore,index.html,src/app.js,style.css', `github: publish uploads the project and replaces the starter README (got ${files()})`);
+      expect(git.repos.get('tester/my-site').private === true && posts.some((p) => p.type === 'done'), 'github: publish creates a private repository');
+      let st = posts.filter((p) => p.type === 'state').pop();
+      expect(st.link && st.changes.length === 0, 'github: right after publishing nothing is left to push');
+
+      put('style.css', 'body{color:red}\n'); put('about.html', '<p>about</p>'); fs.rmSync(path.join(proj, 'src/app.js'));
+      await view.refresh();
+      st = posts.filter((p) => p.type === 'state').pop();
+      expect(st.changes.map((c) => c.kind + c.path).join(' ') === 'Aabout.html Dsrc/app.js Mstyle.css', 'github: added, changed and deleted files are listed');
+      await view.onMessage({ type: 'push', message: 'Make it red' });
+      const head = git.commits.get(git.refs.get('tester/my-site'));
+      expect(head.message === 'Make it red' && files() === '.gitignore,about.html,index.html,style.css', 'github: push uploads exactly those changes');
+      st = posts.filter((p) => p.type === 'state').pop();
+      expect(st.changes.length === 0 && st.history[0].message === 'Make it red', 'github: after pushing, everything is on GitHub and the push shows in the history');
+
+      await view.onMessage({ type: 'publish', name: 'my site' });
+      expect(posts.some((p) => p.type === 'error' && /already have a repository/.test(p.text)), 'github: a taken name gives a clear message');
+      expect(gh.defaultMessage([{ kind: 'A' }, { kind: 'M' }, { kind: 'M' }]) === 'Add 1, update 2 files', 'github: a sensible message when none is typed');
+      store.set('glazecode.githubToken', 'wrong');
+      view.me = null;
+      await view.refresh();
+      st = posts.filter((p) => p.type === 'state').pop();
+      expect(!st.signedIn && !store.has('glazecode.githubToken'), 'github: a refused token signs out instead of failing over and over');
+    } catch (e) {
+      bad(`unexpected: ${e.stack}`);
+    } finally {
+      fakeGh.close();
+      delete process.env.GLAZECODE_TEST_GITHUB;
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }
+
+  {
+    console.log('\nExtensions');
+    vscodeStub.Disposable = vscodeStub.Disposable || class { constructor(f) { this.dispose = f; } };
+    const ext = require('../ai/src/extensions');
+    const extapi = require('../ai/src/extapi');
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gzext-'));
+    try {
+      const files = ext.starter('Website Helper', 'alex');
+      for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), t);
+      const pkg = JSON.parse(files['package.json']);
+      expect(pkg.name === 'website-helper' && pkg.extensionDependencies.includes('glazecode.glazecode-ai') && pkg.keywords.includes('glazecode'), 'extensions: the starter depends on Glazecode and can be found by its keyword');
+      expect(require('vm').Script && (() => { try { new (require('vm').Script)(files['extension.js']); return true; } catch { return false; } })(), 'extensions: the starter code is valid JavaScript');
+      const { file } = ext.packVsix(dir);
+      expect(ext.crc32(Buffer.from('123456789')) === 0xcbf43926, 'extensions: zip checksums are right');
+      // read the zip back with the system's own unzip (PowerShell's .NET zip reader)
+      const out = path.join(dir, 'unzipped');
+      const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('${file}', '${out}')`], { encoding: 'utf8' });
+      expect(r.status === 0 && fs.readFileSync(path.join(out, 'extension', 'extension.js'), 'utf8') === files['extension.js'] && /PackageManifest/.test(fs.readFileSync(path.join(out, 'extension.vsixmanifest'), 'utf8')), 'extensions: the .vsix opens with a standard zip reader and holds the files and manifest');
+      expect(!fs.readFileSync(file).includes('unzipped'), 'extensions: the package leaves out old packages and folders it should not hold');
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, publisher: '' }));
+      let msg = '';
+      try { ext.packVsix(dir); } catch (e) { msg = e.message; }
+      expect(/publisher/.test(msg), 'extensions: a missing publisher is explained before packing');
+
+      const api = extapi.create({ prefill() {}, send() {}, root: () => null });
+      const d1 = api.registerAgent({ name: 'Docs writer', instructions: 'Write docs.', mode: 'ask', from: 'Docs Pack' });
+      const d2 = api.registerCommand({ name: 'summary', description: 'Summarize', run: (a) => `Summarize ${a}` });
+      let refused = false;
+      try { api.registerCommand({ name: 'compact', run() {} }); } catch { refused = true; }
+      expect(extapi.agents().some((a) => a.name === 'Docs writer' && a.mode === 'ask') && extapi.command('summary') && refused, 'extensions: agents and /commands can be added, built-in commands cannot be replaced');
+      const { ChatViewProvider } = require('../ai/src/chat');
+      const chat = new ChatViewProvider({ globalState: { get: () => undefined, update: async () => {} }, subscriptions: [], extensionUri: {}, workspaceState: { get: () => undefined, update: async () => {} } });
+      const sent = [];
+      chat.post = () => {}; chat.root = () => null; chat.save = () => {};
+      const realSend = chat.send.bind(chat);
+      chat.send = async (t) => { if (t.startsWith('/')) return realSend(t); sent.push(t); };
+      await chat.send('/summary the header');
+      expect(sent[0] === 'Summarize the header', 'extensions: a /command from an extension runs and its text goes to the chat');
+      d1.dispose(); d2.dispose();
+      expect(!extapi.agents().length && !extapi.command('summary'), 'extensions: turning an extension off removes its agents and commands');
+    } catch (e) {
+      bad(`unexpected: ${e.stack}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 

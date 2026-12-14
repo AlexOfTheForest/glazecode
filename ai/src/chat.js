@@ -9,6 +9,9 @@ const inlineEdit = require('./inlineEdit');
 const files = require('./files');
 const preview = require('./preview');
 const agent = require('./agent');
+const connections = require('./connections');
+const welcome = require('./welcome');
+const extapi = require('./extapi');
 const devserver = require('./devserver');
 const project = require('./project');
 const chats = require('./chats');
@@ -16,6 +19,23 @@ const planner = require('./plan');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
+const MODE_KEY = 'glazecode.chatMode';
+const ASK_RULES = [
+  'You are in Ask mode: answer questions and explain, but do not change the project.',
+  'Never label a code block with a file path, so nothing is written to disk. Show code only as examples.',
+].join(' ');
+const REVIEW_PROMPT = (goal) => [
+  `You are the reviewer on a team. The builders have finished this request: "${goal}".`,
+  'The current project files are shown above. Check them against the request: missing parts, files that reference each other wrongly, errors, broken layout on phones, poor contrast or missing alt texts.',
+  'If everything is fine, say so in one sentence and write no files.',
+  'Otherwise fix the problems: output only the files you change, each one complete, then list what you fixed in at most 5 short lines.',
+].join(' ');
+const COMPACT_PROMPT = [
+  'You compress a conversation between a user and a coding assistant so it can continue with less context.',
+  'Write a summary of at most 400 words, in the language the user writes in, with these parts:',
+  'Goal (what the user wants overall), Done so far (files created or changed, with their paths), Decisions and preferences (stack, style, things the user asked for or rejected), Open problems, Next step.',
+  'Keep file paths, names, versions and error messages exact. No greetings, no code blocks longer than 5 lines.',
+].join(' ');
 const MAX_REPAIRS = 3;
 const PROJECTS = path.join(os.homedir(), 'Documents', 'Glazecode Projects');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,6 +75,7 @@ class ChatViewProvider {
     this.contextFiles = [];
     this.plan = null; // step-by-step mode: { goal, steps: [{text, status}], index, state }
     this.lastOutcome = null; // how the last answer ended: ok | cut | stopped | failed
+    this.mode = String(context.globalState.get(MODE_KEY) || 'agent'); // agent | ask | custom:<name>
     this.projectRoot = null; // where chat-created files go when no folder is open
     // Restore the last chat so a closed window or crash doesn't lose it.
     const saved = context.globalState.get(SAVE_KEY);
@@ -67,9 +88,16 @@ class ChatViewProvider {
     let timer;
     const refresh = () => { clearTimeout(timer); timer = setTimeout(() => this.pushContext(), 150); };
     context.subscriptions.push(
+      extapi.onDidChange(() => this.pushModes()),
       vscode.window.onDidChangeActiveTextEditor(refresh),
       vscode.window.onDidChangeTextEditorSelection(refresh),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('glazecode') && this.pushModel()),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (!e.affectsConfiguration('glazecode')) return;
+        this.pushModel();
+        if (e.affectsConfiguration('glazecode.agents')) this.pushModes();
+        clearTimeout(this.rememberTimer);
+        this.rememberTimer = setTimeout(() => connections.rememberCurrent(context.globalState), 400);
+      }),
     );
   }
 
@@ -90,6 +118,14 @@ class ChatViewProvider {
   async reveal() {
     await vscode.commands.executeCommand('glazecode.chat.focus');
     this.post({ type: 'focus' });
+  }
+
+  /** Put text in the chat box without sending it (used by the tour). */
+  async prefill(text) {
+    await this.reveal();
+    this.pendingPrefill = text; // in case the chat view is still loading
+    this.post({ type: 'prefill', text });
+    setTimeout(() => { this.pendingPrefill = null; }, 5000);
   }
 
   clear() {
@@ -114,7 +150,7 @@ class ChatViewProvider {
   }
 
   pushHistory() {
-    this.post({ type: 'history', items: this.messages.map((x) => ({ role: x.role, text: x.display ?? x.content, contextLabels: x.contextLabels, kind: x.kind, interrupted: x.interrupted, errors: x.errors })) });
+    this.post({ type: 'history', items: this.messages.map((x) => ({ role: x.role, text: x.display ?? x.content, contextLabels: x.contextLabels, kind: x.kind, interrupted: x.interrupted, errors: x.errors, compacted: x.compacted })) });
     if (this.plan) this.postPlan();
   }
 
@@ -185,6 +221,134 @@ class ChatViewProvider {
     this.post({ type: 'model', model: c.chatModel, host });
   }
 
+  // ---------- models and modes ----------
+
+  /** The model menu: what we know right away, then again once each server has said what it has. */
+  async pushModels() {
+    const state = this.context.globalState;
+    await connections.rememberCurrent(state);
+    const stale = connections.list(state).filter((c) => !c.checked || Date.now() - c.checked > 60000);
+    this.post({ type: 'models', groups: connections.menu(state), final: !stale.length });
+    if (!stale.length) return;
+    await Promise.allSettled(stale.map((c) => connections.refresh(state, c.baseUrl)));
+    this.post({ type: 'models', groups: connections.menu(state), final: true });
+  }
+
+  agents() {
+    const list = vscode.workspace.getConfiguration('glazecode').get('agents', []);
+    const seen = new Set();
+    const own = (Array.isArray(list) ? list : []).filter((a) => a && typeof a.name === 'string' && a.name.trim() && !seen.has(a.name.trim()) && seen.add(a.name.trim()))
+      .map((a) => ({ ...a, name: a.name.trim(), mode: a.mode === 'ask' ? 'ask' : 'agent' }));
+    // agents added by extensions come after the user's own; a name the user already uses wins
+    return [...own, ...extapi.agents().filter((a) => !seen.has(a.name))];
+  }
+
+  /** { base: 'agent' | 'ask', agent: the custom agent or null } */
+  currentMode() {
+    if (this.mode === 'ask') return { base: 'ask', agent: null };
+    if (this.mode === 'team') return { base: 'agent', agent: null, team: true };
+    if (this.mode.startsWith('custom:')) {
+      const a = this.agents().find((x) => x.name === this.mode.slice(7));
+      if (a) return { base: a.mode, agent: a };
+    }
+    return { base: 'agent', agent: null };
+  }
+
+  pushModes() {
+    const cur = this.currentMode();
+    const id = cur.agent ? `custom:${cur.agent.name}` : cur.team ? 'team' : cur.base;
+    this.post({ type: 'modes', mode: id, agents: this.agents().map((a) => ({ id: `custom:${a.name}`, name: a.name, base: a.mode, desc: String(a.instructions || '').split('\n')[0].slice(0, 90), model: a.model || '', from: a.from || '' })), commands: extapi.commands().map((c) => ({ name: c.name, description: c.description, arg: c.arg })) });
+  }
+
+  async setMode(id) {
+    if (!['agent', 'ask', 'team'].includes(id) && !this.agents().some((a) => `custom:${a.name}` === id)) return;
+    this.mode = id;
+    await this.context.globalState.update(MODE_KEY, id);
+    const a = this.currentMode().agent;
+    if (a && a.model) {
+      const server = a.server || providers.config().baseUrl;
+      await connections.remember(this.context.globalState, { baseUrl: server, model: a.model });
+      await connections.use(this.context.globalState, server, a.model);
+    }
+    this.pushModes();
+  }
+
+  /** Team mode: the model (and server) for one role, or {} for the model in use. */
+  async teamTarget(role) {
+    if (!role) return {};
+    const t = vscode.workspace.getConfiguration('glazecode').get('team', {}) || {};
+    const r = t[role] || {};
+    if (!r.model) return { who: role };
+    const server = r.server && r.server !== providers.config().baseUrl ? await connections.server(this.context.globalState, r.server) : null;
+    if (r.server && r.server !== providers.config().baseUrl && !server) return { who: role }; // that server was removed: use the current one
+    return { who: role, model: r.model, ...(server ? { server } : {}) };
+  }
+
+  /** Team mode, after the builders: one more pass that checks the whole project and fixes what it finds. */
+  async teamReview(goal) {
+    const t = vscode.workspace.getConfiguration('glazecode').get('team', {}) || {};
+    if (t.review === false || this.lastOutcome !== 'ok' || !this.root()) return;
+    if (this.plan && this.plan.state !== 'done') return;
+    if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
+    this.messages.push({ role: 'user', content: REVIEW_PROMPT(goal), display: 'Checking the whole project', kind: 'review' });
+    this.post({ type: 'user', text: 'Checking the whole project', kind: 'review' });
+    this.reviewing = true;
+    try { await this.answer(0); } finally { this.reviewing = false; }
+  }
+
+  async runExtensionCommand(c, args) {
+    let out;
+    try {
+      out = await c.run(args, { projectFolder: this.root(), model: providers.config().chatModel });
+    } catch (e) {
+      this.post({ type: 'notice', text: `/${c.name} failed: ${String((e && e.message) || e).split('\n')[0]}` });
+      return;
+    }
+    // text that comes back is sent as a normal message (never as another command)
+    if (typeof out === 'string' && out.trim()) return this.send(out.trim().replace(/^\/+/, ''));
+  }
+
+  /** What the model sees: compacted messages are replaced by their summary. */
+  apiMessages() {
+    return this.messages.filter((x) => !x.compacted).map(({ role, content }) => ({ role, content }));
+  }
+
+  /** /compact: replace the chat so far with a short summary, so long chats fit small models again. */
+  async compact(focus) {
+    if (this.busy) { this.post({ type: 'notice', text: 'Wait until the answer is finished, then compact.' }); return; }
+    const live = this.messages.filter((x) => !x.compacted && x.kind !== 'summary-ack');
+    if (live.filter((x) => x.role === 'assistant').length < 2) { this.post({ type: 'notice', text: 'This chat is still short, so there is nothing to compact yet.' }); return; }
+    if (!providers.config().chatModel) { this.post({ type: 'error', message: 'No model connected yet.', configure: true }); return; }
+    const ctl = new AbortController();
+    this.busy = ctl;
+    this.post({ type: 'compacting', on: true });
+    const transcript = live.map((x) => `${x.role === 'user' ? 'USER' : 'ASSISTANT'}:\n${x.content}`).join('\n\n---\n\n');
+    let summary = '';
+    let failed = null;
+    try {
+      for await (const d of providers.streamChat({
+        system: COMPACT_PROMPT,
+        messages: [{ role: 'user', content: `${focus ? `Pay special attention to: ${focus}\n\n` : ''}The conversation:\n\n${transcript.slice(-100000)}` }],
+        purpose: 'compact',
+        maxTokens: 1500,
+        signal: ctl.signal,
+      })) summary += d;
+    } catch (e) { failed = e; }
+    this.busy = null;
+    this.post({ type: 'compacting', on: false });
+    summary = stripThink(summary).trim();
+    if (failed || !summary) {
+      this.post({ type: 'notice', text: failed && failed.name === 'AbortError' ? 'Compacting stopped. The chat is unchanged.' : `Could not compact the chat, it is unchanged. ${failed ? failed.message.split('\n')[0] : 'The model returned nothing.'}` });
+      return;
+    }
+    for (const x of this.messages) x.compacted = true;
+    this.messages.push({ role: 'user', content: `Summary of our conversation so far (the older messages were compacted):\n\n${summary}`, display: summary, kind: 'summary' });
+    this.messages.push({ role: 'assistant', content: 'Understood. I will continue from this summary.', kind: 'summary-ack' });
+    this.save();
+    this.pushHistory();
+    this.post({ type: 'notice', text: `Compacted ${live.length} messages into a short summary. The model now reads the summary instead of the whole chat.` });
+  }
+
   editorContext() {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.uri.scheme === 'output') return null;
@@ -222,6 +386,8 @@ class ChatViewProvider {
     switch (m.type) {
       case 'ready':
         this.pushModel();
+        this.pushModes();
+        if (this.pendingPrefill) { this.post({ type: 'prefill', text: this.pendingPrefill }); this.pendingPrefill = null; }
         this.pushContext();
         this.pushHistory();
         this.pushRecent();
@@ -229,6 +395,12 @@ class ChatViewProvider {
       case 'chats': return this.showChats();
       case 'openChat': return this.openChat(m.id);
       case 'send': return this.send(m.text);
+      case 'models': return this.pushModels();
+      case 'useModel': return connections.use(this.context.globalState, m.baseUrl, m.model);
+      case 'setMode': return this.setMode(String(m.id || ''));
+      case 'manageAgents': return vscode.commands.executeCommand('glazecode.manageAgents');
+      case 'connectMore': return vscode.commands.executeCommand('glazecode.setupAI');
+      case 'compact': return this.compact(String(m.focus || ''));
       case 'stop': if (this.busy) this.busy.abort(); break;
       case 'continue': return this.resumePlanAfter(() => this.continueAnswer(0));
       case 'retry': return this.resumePlanAfter(() => this.retry());
@@ -372,6 +544,15 @@ class ChatViewProvider {
 
   async send(text, opts = {}) {
     if (this.busy || !text.trim()) return;
+    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team)\b\s*([\s\S]*)$/i);
+    if (cmd) {
+      const name = cmd[1].toLowerCase();
+      if (name === 'compact') return this.compact(cmd[2].trim());
+      if (name === 'clear' || name === 'new') return this.clear();
+      return this.setMode(name);
+    }
+    const ext = text.trim().match(/^\/([a-z][a-z0-9-]{1,30})\b\s*([\s\S]*)$/);
+    if (ext && extapi.command(ext[1])) return this.runExtensionCommand(extapi.command(ext[1]), ext[2].trim());
     const c = providers.config();
     if (!c.chatModel) { this.post({ type: 'error', message: 'No model connected yet.', configure: true }); return; }
     if (/\b(react|vite|vue|svelte|next\.?js)\b/i.test(text) && !devserver.npmAvailable() && !this.toldNoNode) {
@@ -407,7 +588,12 @@ class ChatViewProvider {
     if (this.plan && this.plan.state !== 'done') this.stopPlan(); // a new request replaces an unfinished plan
     const root = this.root();
     const mode = vscode.workspace.getConfiguration('glazecode').get('agent.stepByStep', 'auto');
-    if (planner.needsPlan(text, { mode, projectFiles: root ? files.listProject(root, 20).length : 0 })) {
+    if (this.currentMode().team) {
+      await this.makePlan(text);
+      await this.advancePlan();
+      return this.teamReview(text);
+    }
+    if (this.currentMode().base === 'agent' && planner.needsPlan(text, { mode, projectFiles: root ? files.listProject(root, 20).length : 0 })) {
       await this.makePlan(text);
       return this.advancePlan();
     }
@@ -429,7 +615,11 @@ class ChatViewProvider {
       ? 'The project will use Vite + React with npm (Glazecode runs npm install and the dev server itself).'
       : 'npm is not available: plain HTML/CSS/JS files that open directly in a browser (React from a CDN only if asked).';
     try {
+      const target = this.currentMode().team ? await this.teamTarget('planner') : {};
+      if (target.who) this.post({ type: 'planBy', who: `planner · ${target.model || providers.config().chatModel}` });
       for await (const d of providers.streamChat({
+        model: target.model,
+        server: target.server,
         system: `${planner.PLANNER_PROMPT}\n${env}`,
         messages: [{ role: 'user', content: goal }],
         purpose: 'plan',
@@ -569,7 +759,12 @@ class ChatViewProvider {
     let lastSave = Date.now();
     const started = Date.now();
     const runId = ++this.runSeq;
-    const run = new agent.AgentRun({
+    const mode = this.currentMode();
+    const ask = mode.base === 'ask';
+    const target = mode.team ? await this.teamTarget(this.reviewing ? 'reviewer' : 'builder') : {};
+    const usedModel = target.model || c.chatModel;
+    // Ask mode never writes files, so its "run" does nothing.
+    const run = ask ? { root: null, update() {}, finish: async () => [] } : new agent.AgentRun({
       getRoot: async () => this.ensureRoot(this.lastUserText()),
       peekRoot: () => this.root(),
       hints: this.hintFiles(),
@@ -584,12 +779,16 @@ class ChatViewProvider {
     const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000)) : null;
     const projectInfo = snap
       ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}`
-      : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
-    this.post({ type: 'start', runId });
+      : ask ? 'No project folder is open.' : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
+    const tongue = welcome.answerLanguage();
+    const own = (tongue ? `\n\nWrite your answers in ${tongue} unless the user writes in another language.` : '') + (mode.agent && mode.agent.instructions ? `\n\nThe user's "${mode.agent.name}" agent adds these instructions:\n${mode.agent.instructions}` : '');
+    this.post({ type: 'start', runId, who: target.who ? `${target.who} · ${usedModel}` : '' });
     try {
       for await (const d of providers.streamChat({
-        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${files.fileRules(this.canRun())}\n\n${projectInfo}`,
-        messages: this.messages.map(({ role, content: c2 }) => ({ role, content: c2 })),
+        model: target.model,
+        server: target.server,
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun())}${own}\n\n${projectInfo}`,
+        messages: this.apiMessages(),
         purpose: 'chat',
         signal: ctl.signal,
         onRequest: (e) => { requestId = e.id; },
@@ -625,7 +824,7 @@ class ChatViewProvider {
     const changed = reply ? await run.finish(reply).catch(() => []) : [];
     if (reply) this.messages.push({ role: 'assistant', content: reply, interrupted });
     this.save();
-    this.post({ type: 'done', requestId, ms: Date.now() - started, model: c.chatModel, stopped, interrupted: interrupted && !autoGo, reason: dropped ? 'connection lost' : cut ? 'token limit' : stopped ? 'stopped' : failed ? 'connection lost' : '' });
+    this.post({ type: 'done', requestId, ms: Date.now() - started, model: usedModel, stopped, interrupted: interrupted && !autoGo, reason: dropped ? 'connection lost' : cut ? 'token limit' : stopped ? 'stopped' : failed ? 'connection lost' : '' });
     if (changed.length) this.post({ type: 'agentDone', runId, files: changed, root: run.root, inWorkspace: !!(vscode.workspace.workspaceFolders || []).length });
 
     if (failed && !stopped && !(dropped && autoGo)) {

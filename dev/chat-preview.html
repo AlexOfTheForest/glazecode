@@ -11,8 +11,15 @@
 <script src="mock.js"></script>
 <script>
 const reply = location.hash === '#convo' ? "Here's a landing page with separate files.\n\n```html index.html\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n```" : "Here's a safer version: it validates input and avoids dividing by zero.\n\n```ts\nexport function average(xs: number[]): number {\n  if (xs.length === 0) return 0;\n  return xs.reduce((a, b) => a + b, 0) / xs.length;\n}\n```\n\n- **Empty arrays** return `0` instead of `NaN`\n- Uses `reduce` with an explicit start value";
+let mode = 'agent';
+const agentsMock = [{ id: 'custom:Reviewer', name: 'Reviewer', base: 'ask', desc: 'Review the code I show you for bugs, security problems and unclear parts.', model: '' }, { id: 'custom:Website builder', name: 'Website builder', base: 'agent', desc: 'Build modern, responsive websites: semantic HTML, clean CSS.', model: 'anthropic/claude-sonnet-4.5' }];
+const groupsMock = [{ baseUrl: 'http://127.0.0.1:11434/v1', name: 'This PC (Ollama)', color: '#a9c47f', models: ['qwen2.5-coder:7b', 'qwen2.5-coder:3b', 'llama3.2:3b'], current: 'qwen2.5-coder:7b' }, { baseUrl: 'https://openrouter.ai/api/v1', name: 'OpenRouter', color: '#6467f2', models: ['anthropic/claude-sonnet-4.5', 'openai/gpt-5', 'qwen/qwen3-coder', 'deepseek/deepseek-chat'], current: '' }];
 window.__mockHost = (m) => {
+  if (m.type === 'setMode') { mode = m.id; __emit({ type: 'modes', mode, agents: agentsMock }); }
+  if (m.type === 'models') { __emit({ type: 'models', groups: groupsMock }); setTimeout(() => __emit({ type: 'models', groups: groupsMock, final: true }), 900); }
+  if (m.type === 'useModel') { groupsMock.forEach((g) => (g.current = g.baseUrl === m.baseUrl ? m.model : '')); __emit({ type: 'model', model: m.model, host: new URL(m.baseUrl).host }); }
   if (m.type === 'ready') {
+    __emit({ type: 'modes', mode, agents: agentsMock });
     __emit({ type: 'model', model: 'qwen2.5-coder:14b', host: 'localhost:11434' });
     __emit({ type: 'context', editor: 'stats.ts:12-18', includeEditor: true, attachments: ['types.ts'] });
     if (location.hash === '#plan') {

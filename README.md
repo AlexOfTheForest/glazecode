@@ -57,7 +57,9 @@ When a new version is out, an **Update to x.y.z** button appears in the status b
 **Easiest:** open Glazecode → **Set up AI** (Home, the status bar, or Settings → AI setup) → **Check my PC**.
 Glazecode looks at your memory, graphics card and free space and tells you honestly what runs well.
 One click installs [Ollama](https://ollama.com) (its installer must be signed by Ollama), downloads the model and connects it.
-If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, DeepSeek). These need an API key from the provider and are paid per use or have a free tier; a ChatGPT Plus or Claude Pro subscription doesn't include API access.
+If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, GitHub Models, DeepSeek). These need an API key from the provider and are paid per use or have a free tier; a ChatGPT Plus or Claude Pro subscription doesn't include API access. **GitHub Models** only needs a GitHub account (free with daily limits; GitHub Copilot plans get higher limits).
+
+Connect as many as you like: the model menu under the chat box lists every model from every server you connected, so you can switch with one click.
 
 **By hand, free and local with Ollama:**
 
@@ -76,6 +78,12 @@ API keys are stored in the Windows Credential Manager, never in settings files o
 | | Shortcut | |
 |---|---|---|
 | **Chat** | `Ctrl+L` | Ask about the open file or selection. A chip shows exactly what will be attached; click it to exclude. `+ file` attaches more. Code blocks have **Copy / Insert / Apply**. |
+| **Agent, Ask, Team** | mode menu | **Agent** builds and edits files, **Ask** only answers, **Team** lets several AIs share the work: a planner, builders and a reviewer, each on the model you choose. |
+| **Your own agents** | Settings → Agents | Give an agent a name, instructions and its own model, then pick it from the mode menu. |
+| **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, plus `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
+| **GitHub** | sidebar | Like GitHub Desktop, built in: sign in, publish a project as a private or public repository, and push your changes with one click. Git doesn't have to be installed. Secrets such as `.env` are never uploaded. |
+| **Extensions** | Settings → Extensions | Make your own: a working starter, one-click install, share it as a file or on Open VSX. Extensions can add agents and `/commands` to the chat. Find other people's with the `glazecode` tag. |
+| **First start** | | Pick your language (13 languages) and take a short tour, or skip it. |
 | **Edit with AI** | `Ctrl+I` | Select code, describe the change, review a side-by-side diff. `Ctrl+Enter` accepts, `Ctrl+Backspace` rejects. With no selection it generates code at the cursor. |
 | **Autocomplete** | as you type | Ghost-text completions using fill-in-the-middle (best with coder models), falling back to chat mode automatically. Toggle from the status bar. |
 | **Traffic log** | status bar → eye | Every request and response, live. |
@@ -110,6 +118,21 @@ The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fe
 | `home.js` + `media/home.*` | Home screen. |
 | `updater.js` | Update check + verified one-click install. |
 
+## Make an extension
+
+Settings → **Extensions** → **New extension** creates a small working extension and opens it.
+Everything the editor's extension API offers works, plus a few things just for the chat:
+
+```js
+const glaze = await vscode.extensions.getExtension('glazecode.glazecode-ai').activate();
+context.subscriptions.push(
+  glaze.registerAgent({ name: 'Docs writer', mode: 'ask', instructions: 'Write clear docs for the code I show you.' }),
+  glaze.registerCommand({ name: 'summary', description: 'Summarize the project', run: (args) => `Summarize this project ${args}` }),
+);
+```
+
+**Install my extension** packs it into a `.vsix` and installs it. Share that file, or publish it on [Open VSX](https://open-vsx.org) with the `glazecode` keyword so other people find it under **Find extensions**.
+
 ## Build it yourself
 
 Requirements: Windows, [Node.js 20+](https://nodejs.org), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer (`winget install JRSoftware.InnoSetup`). There's no `npm install`: the project has no dependencies.
@@ -131,7 +154,6 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 ## Roadmap
 
-- [ ] Agent mode: multi-file edits and terminal commands, each step shown and approved
 - [ ] Codebase indexing with a local embedding model
 - [ ] Glazecode Light theme
 - [ ] macOS and Linux builds
