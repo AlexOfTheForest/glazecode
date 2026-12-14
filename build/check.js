@@ -174,6 +174,58 @@ const server = http.createServer((req, res) => {
       settings.apiType = 'anthropic';
     }
 
+    {
+      // GitHub Copilot: the add-on is unpacked by our own small tar reader, so test it on a hand-made package
+      const cop = require(path.join(ai, 'src', 'copilot.js'));
+      const zlib = require('zlib');
+      const os = require('os');
+      const block = (name, body, type = '0', prefix = '') => {
+        const h = Buffer.alloc(512);
+        h.write(name, 0, 100); h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+        h.write(body.length.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136);
+        h.write(type, 156); h.write('ustar\0' + '00', 257); if (prefix) h.write(prefix, 345, 155);
+        h.fill(' ', 148, 156);
+        let sum = 0; for (const b of h) sum += b;
+        h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+        const data = Buffer.from(body);
+        return Buffer.concat([h, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+      };
+      const longName = 'package/' + 'deep/'.repeat(30) + 'file.js';
+      const pax = `${('path=' + longName).length + 4} path=${longName}\n`;
+      const tar = (entries) => zlib.gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]));
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'glz-tar-'));
+      const good = path.join(tmp, 'good.tgz');
+      fs.writeFileSync(good, tar([block('package/package.json', '{"name":"x"}'), block('index.js', 'module.exports = 1;', '0', 'package/lib'), block('PaxHeader', pax, 'x'), block('ignored', 'long'), block('package/empty.txt', '')]));
+      await cop.untar(good, path.join(tmp, 'out'));
+      const read = (p) => { try { return fs.readFileSync(path.join(tmp, 'out', p), 'utf8'); } catch { return null; } };
+      read('package.json') === '{"name":"x"}' && read('lib/index.js') === 'module.exports = 1;' && read(longName.slice(8)) === 'long' && read('empty.txt') === ''
+        ? ok('copilot: add-on unpacker handles plain, prefixed, long and empty file names') : bad('copilot: unpacked files are wrong');
+      const evil = path.join(tmp, 'evil.tgz');
+      fs.writeFileSync(evil, tar([block('package/../../escaped.txt', 'gotcha')]));
+      let refused = false;
+      try { await cop.untar(evil, path.join(tmp, 'out2')); } catch (e) { refused = /outside/.test(e.message); }
+      refused && !fs.existsSync(path.join(tmp, 'escaped.txt')) && !fs.existsSync(path.join(os.tmpdir(), 'escaped.txt'))
+        ? ok('copilot: a package that tries to write outside its folder is refused') : bad('copilot: path escape was not refused');
+      fs.rmSync(tmp, { recursive: true, force: true });
+
+      cop.PACKAGES.every(([, , i]) => /^sha512-[A-Za-z0-9+/]{86}==$/.test(i)) && !cop.PACKAGES.some(([n]) => /koffi/.test(n))
+        ? ok('copilot: every add-on package is pinned to a SHA-512, no native FFI package') : bad('copilot: package list');
+      const one = cop.prompt([{ role: 'user', content: 'hi' }]);
+      const many = cop.prompt([{ role: 'user', content: 'make a page' }, { role: 'assistant', content: 'done' }, { role: 'user', content: 'make it blue' }]);
+      one === 'hi' && /<user>\nmake a page\n<\/user>/.test(many) && /<assistant>\ndone/.test(many) && many.trim().endsWith('make it blue')
+        ? ok('copilot: earlier turns go into the prompt, the new message comes last') : bad(`copilot prompt: ${many}`);
+      const auth = cop.explain({ errorType: 'authentication', message: 'no' });
+      const quota = cop.explain({ errorType: 'quota', errorCode: 'quota_exceeded', message: '402' });
+      const rate = cop.explain({ errorType: 'rate_limit', message: 'slow down' });
+      auth.name === 'SignInNeeded' && auth.signInLabel === 'Sign in to GitHub' && quota.plan && /settings\/copilot/.test(quota.message) && rate.retryable
+        ? ok('copilot: sign-in, allowance and rate-limit errors get their own messages') : bad('copilot: error mapping');
+      cop.init({ globalStorageUri: { fsPath: path.join(os.tmpdir(), 'glz-no-copilot') }, secrets: { get: async () => undefined } });
+      settings.apiType = 'copilot'; settings.baseUrl = cop.ID;
+      try { await providers.chat({ messages: [{ role: 'user', content: 'hi' }], purpose: 'test' }); bad('copilot without add-on should fail'); }
+      catch (e) { e.plan && /isn't set up|Sign in/.test(e.message) ? ok('copilot: without the add-on or a sign-in, the chat says what to do') : bad(`copilot not set up: ${e.message}`); }
+      settings.apiType = 'anthropic';
+    }
+
     settings.baseUrl = `http://127.0.0.1:${port}/missing`;
     try { await providers.chat({ messages: [{ role: 'user', content: 'x' }], purpose: 'test' }); bad('404 should throw'); }
     catch (e) { /HTTP 404/.test(e.message) ? ok('HTTP errors surface with status') : bad(`error: ${e.message}`); }

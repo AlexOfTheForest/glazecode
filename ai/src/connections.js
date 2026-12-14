@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const providers = require('./providers');
 const localai = require('./localai');
 const chatgpt = require('./chatgpt');
+const copilot = require('./copilot');
 const ICONS = require('./brandicons');
 
 const KEY = 'glazecode.connections';
@@ -21,6 +22,7 @@ function providerOf(baseUrl) {
   const p = localai.CLOUD.find((x) => clean(x.baseUrl) === b);
   if (p) return p;
   if (b === chatgpt.ID) return { id: 'chatgpt', name: 'ChatGPT plan', color: '#10a37f', icon: ICONS.openai };
+  if (b === copilot.ID) return { id: 'copilot', name: 'GitHub Copilot', color: '#24292f', icon: ICONS.github };
   if (b.startsWith(clean(localai.OLLAMA))) return { id: 'local', name: 'This PC (Ollama)', color: '#a9c47f' };
   let host = b;
   try { host = new URL(b).host; } catch { /* keep raw */ }
@@ -83,7 +85,7 @@ async function refresh(state, baseUrl) {
   ]);
   const p = localai.CLOUD.find((x) => x.id === c.provider);
   // OpenAI lists a plan's models best first, so that order is kept
-  const fresh = p ? localai.sortModels(p, ids).slice(0, 12) : c.provider === 'chatgpt' ? ids.slice(0, 12) : ids.slice().sort().slice(0, 40);
+  const fresh = p ? localai.sortModels(p, ids).slice(0, 12) : c.provider === 'chatgpt' || c.provider === 'copilot' ? ids.slice(0, 16) : ids.slice().sort().slice(0, 40);
   const current = providers.config().baseUrl === c.baseUrl ? providers.config().chatModel : '';
   // keep models picked earlier even if the short list leaves them out
   c.models = [...new Set([...(current ? [current] : []), ...fresh, ...c.models.filter((m) => ids.includes(m))])].slice(0, 40);

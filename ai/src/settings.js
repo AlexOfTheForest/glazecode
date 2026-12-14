@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const crypto = require('crypto');
 const providers = require('./providers');
 const chatgpt = require('./chatgpt');
+const copilot = require('./copilot');
 const chats = require('./chats');
 const localai = require('./localai');
 const connections = require('./connections');
@@ -14,7 +15,7 @@ let setupAbort = null; // AbortController of a running download
 
 // Settings the page may change, and the type each must have. Anything else is refused.
 const KEYS = {
-  apiType: ['openai', 'anthropic', 'chatgpt'],
+  apiType: ['openai', 'anthropic', 'chatgpt', 'copilot'],
   baseUrl: 'string',
   chatModel: 'string',
   language: ['', 'en', 'de', 'es', 'fr', 'it', 'pt-br', 'pl', 'cs', 'ru', 'tr', 'ja', 'ko', 'zh-cn'],
@@ -88,6 +89,10 @@ function show(context, section) {
       case 'chatgptCancel': if (signInAbort) signInAbort.abort(); return;
       case 'chatgptSignOut': return signOutChatGPT(context);
       case 'chatgptUsage': return vscode.env.openExternal(vscode.Uri.parse(chatgpt.USAGE_URL));
+      case 'copilotConnect': return connectCopilot(context);
+      case 'copilotCancel': if (copilotAbort) copilotAbort.abort(); return;
+      case 'copilotSignOut': return disconnectCopilot(context);
+      case 'copilotUsage': return vscode.env.openExternal(vscode.Uri.parse(copilot.USAGE_URL));
       case 'support': {
         const l = supportLinks().find((x) => x.id === m.id);
         if (l) vscode.env.openExternal(vscode.Uri.parse(l.url));
@@ -152,11 +157,14 @@ async function pushState(context) {
   try { hasKey = !!(await providers.getApiKey(c.baseUrl)); } catch { /* no secret storage */ }
   let plan = { signedIn: false };
   try { plan = await chatgpt.status(); } catch { /* no secret storage */ }
+  let cop = { installed: false, signedIn: false };
+  try { cop = await copilot.status(); } catch { /* no secret storage */ }
   panel.webview.postMessage({
     type: 'state',
     values,
     hasKey,
     chatgpt: { ...plan, busy: !!signInAbort, active: c.apiType === 'chatgpt' },
+    copilot: { ...cop, busy: !!copilotAbort, active: c.apiType === 'copilot', connected: connections.list(context.globalState).some((x) => x.baseUrl === copilot.ID) },
     chats: chats.list(context.globalState).length,
     version: context.extension.packageJSON.version,
     support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),
@@ -356,6 +364,102 @@ async function signOutChatGPT(context) {
   pushState(context);
 }
 
+let copilotAbort = null;
+const say = (m) => post({ type: 'copilot', ...m });
+
+/** Set up the Copilot add-on if needed, sign in to GitHub, pick a model and switch the chat to it. */
+async function connectCopilot(context) {
+  if (copilotAbort) return;
+  copilotAbort = new AbortController();
+  const signal = copilotAbort.signal;
+  pushState(context);
+  try {
+    if (!copilot.installed()) {
+      const go = await vscode.window.showInformationMessage(
+        `GitHub Copilot runs through GitHub's official Copilot add-on. Glazecode downloads it once (${copilot.DOWNLOAD_MB} MB, about 230 MB on disk) from the npm registry and checks every file against its published checksum.`,
+        { modal: true }, 'Download and continue',
+      );
+      if (!go) return say({ cancelled: true });
+      const run = (report) => copilot.install((done, total) => {
+        const pct = Math.round((done / total) * 100);
+        say({ busy: true, text: `Downloading the Copilot add-on… ${pct}% of ${copilot.DOWNLOAD_MB} MB` });
+        if (report) report(pct);
+      }, signal);
+      if (panel) await run();
+      else {
+        let last = 0;
+        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Downloading the Copilot add-on', cancellable: true }, (p, tok) => {
+          tok.onCancellationRequested(() => copilotAbort && copilotAbort.abort());
+          return run((pct) => { p.report({ increment: pct - last, message: `${pct}%` }); last = pct; });
+        });
+      }
+    }
+
+    if (!(await copilot.githubToken(false))) {
+      const how = await vscode.window.showQuickPick([
+        { label: '$(github) Sign in with GitHub', description: 'recommended', id: 'signin' },
+        { label: '$(key) Paste a GitHub token', description: 'a fine-grained token with the "Copilot Requests" permission', id: 'token' },
+      ], { title: 'GitHub Copilot: which GitHub account?', placeHolder: 'The account needs Copilot (Free, Pro, Pro+ or the free one for students)', ignoreFocusOut: true });
+      if (!how) return say({ cancelled: true });
+      if (how.id === 'token') {
+        const tok = await vscode.window.showInputBox({
+          title: 'GitHub token for Copilot', password: true, ignoreFocusOut: true,
+          prompt: 'github.com → Settings → Developer settings → Fine-grained tokens → give it the "Copilot Requests" permission. Classic tokens (ghp_) don\'t work with Copilot. Kept in Windows Credential Manager.',
+          validateInput: (v) => (/^ghp_/.test(v.trim()) ? 'Classic tokens (ghp_) don\'t work with Copilot: use a fine-grained token' : v.trim().length < 20 ? 'That looks too short for a token' : undefined),
+        });
+        if (!tok) return say({ cancelled: true });
+        await copilot.storeToken(tok.trim());
+      } else {
+        say({ busy: true, text: 'Waiting for you to sign in to GitHub…' });
+        if (!(await copilot.githubToken(true))) return say({ ok: false, text: 'GitHub sign-in was cancelled.' });
+      }
+    }
+
+    say({ busy: true, text: 'Starting Copilot and asking which models your plan includes…' });
+    const models = await copilot.listModels();
+    if (!models.length) return say({ ok: false, text: 'Copilot answered, but lists no models for this account.' });
+    const cost = (m) => (m.cost === null ? '' : m.cost === 0 ? 'included, no premium requests' : `${m.cost} premium request${m.cost === 1 ? '' : 's'} per message`);
+    const pick = await vscode.window.showQuickPick(models.map((m) => ({ label: m.id, description: m.name !== m.id ? m.name : '', detail: cost(m) })), {
+      title: 'GitHub Copilot: which model should Glazecode use?', placeHolder: 'Each message in Glazecode counts as one request on your Copilot plan', ignoreFocusOut: true,
+    });
+    const ids = models.map((m) => m.id);
+    await connections.remember(context.globalState, { apiType: 'copilot', baseUrl: copilot.ID, model: pick ? pick.label : ids[0], models: ids.slice(0, 16), maxContextChars: 60000, autocompleteMode: 'chat' });
+    if (!pick) return say({ ok: true, text: 'Copilot is ready. Pick a model in the chat\'s model menu.' });
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    await dropExtraHeaders(cfg);
+    const set = { apiType: 'copilot', baseUrl: copilot.ID, chatModel: pick.label, maxContextChars: 60000, 'autocomplete.mode': 'chat', 'autocomplete.model': '' };
+    for (const [k, v] of Object.entries(set)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+    say({ ok: true, text: `Connected · ${pick.label}. Your Copilot plan pays for it.` });
+    if (!panel) vscode.window.showInformationMessage(`Glazecode now uses ${pick.label} through GitHub Copilot.`);
+    return true;
+  } catch (e) {
+    const cancelled = signal.aborted || e.name === 'AbortError';
+    say({ ok: false, cancelled, text: cancelled ? '' : String(e.message || e).split('\n')[0] });
+    if (!panel && !cancelled) vscode.window.showErrorMessage(`Glazecode: ${e.message}`);
+    return false;
+  } finally {
+    copilotAbort = null;
+    pushState(context);
+  }
+}
+
+async function disconnectCopilot(context) {
+  const choice = await vscode.window.showWarningMessage('Stop using GitHub Copilot in Glazecode?', { modal: true, detail: 'Your GitHub sign-in stays (the GitHub panel uses it too). You can also remove the Copilot add-on to free about 230 MB.' }, 'Stop using Copilot', 'Stop and remove the add-on');
+  if (!choice) return;
+  await copilot.storeToken('');
+  if (choice.includes('remove')) await copilot.uninstall();
+  else await copilot.stop();
+  await connections.forget(context.globalState, copilot.ID);
+  if (providers.config().apiType === 'copilot') {
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    const other = connections.list(context.globalState)[0];
+    if (other && other.models[0]) await connections.use(context.globalState, other.baseUrl, other.models[0]);
+    else for (const k of ['apiType', 'baseUrl', 'chatModel']) await cfg.update(k, undefined, vscode.ConfigurationTarget.Global);
+  }
+  say({ ok: true, text: choice.includes('remove') ? 'Copilot is off and the add-on was removed.' : 'Copilot is off.' });
+  pushState(context);
+}
+
 function supportLinks() {
   let sup = {};
   try { sup = require(require('path').join(vscode.env.appRoot, 'product.json')).glazecodeSupport || {}; } catch { /* dev host */ }
@@ -375,4 +479,4 @@ function html(webview, media) {
 <body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
 }
 
-module.exports = { show, signInChatGPT, _valid: valid };
+module.exports = { show, signInChatGPT, connectCopilot, _valid: valid };

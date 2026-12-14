@@ -21,6 +21,8 @@ class AutocompleteProvider {
     const c = providers.config();
     const model = c.autocompleteModel;
     if (!c.baseUrl || !model) return;
+    // On a ChatGPT or Copilot plan every request counts against the plan; suggestions while typing would use it up fast.
+    if (c.apiType === 'chatgpt' || c.apiType === 'copilot') return;
 
     await sleep(cfg.get('autocomplete.debounceMs', 350));
     if (token.isCancellationRequested) return;

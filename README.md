@@ -48,7 +48,7 @@ their servers, or don't show you what they send. Glazecode makes three promises:
 | **Your model, always free** | Bring-your-own-model is the *only* mode. No account, no subscription, no "Pro" tier. |
 | **Nothing hidden** | Every request the AI makes is shown in the **AI Traffic Log**: URL, headers (keys redacted), the full prompt *including the system prompt*, and the full response. A copy is saved as `requests.jsonl` on your PC. |
 | **No middleman** | Glazecode has no servers. It talks **only** to the endpoint you configure. Telemetry is off (inherited from VSCodium). |
-| **Checkable, not just claimed** | Built in public by GitHub Actions, checksums and signed build provenance on every release, zero npm dependencies. See [SECURITY.md](SECURITY.md) for the full list of network requests and how to verify a download. |
+| **Checkable, not just claimed** | Built in public by GitHub Actions, checksums and signed build provenance on every release, zero npm dependencies in what you download. (The optional Copilot add-on is fetched only if you pick Copilot, with pinned checksums.) See [SECURITY.md](SECURITY.md) for the full list of network requests and how to verify a download. |
 
 ## Install (Windows 10/11, x64)
 
@@ -77,7 +77,9 @@ Glazecode looks at your memory, graphics card and free space and tells you hones
 One click installs [Ollama](https://ollama.com) (its installer must be signed by Ollama), downloads the model and connects it.
 If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, GitHub Models, DeepSeek). These need an API key from the provider and are paid per use or have a free tier. **GitHub Models** only needs a GitHub account (free with daily limits; GitHub Copilot plans get higher limits).
 
-**Already pay for ChatGPT?** Click **Continue with ChatGPT** in Set up AI and sign in on OpenAI's own page. Glazecode then uses your Plus, Pro, Business or Go plan instead of an API key, through OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). Glazecode never sees your password, the sign-in is kept in the Windows Credential Manager, and requests count toward the same limits as ChatGPT and Codex. OpenAI still calls this a preview. A Claude Pro or Max plan can't be used this way: Anthropic doesn't allow other apps to use it, so Claude needs an API key.
+**Already pay for ChatGPT?** Click **Continue with ChatGPT** in Set up AI and sign in on OpenAI's own page. Glazecode then uses your Plus, Pro, Business or Go plan instead of an API key, through OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). Glazecode never sees your password, the sign-in is kept in the Windows Credential Manager, and requests count toward the same limits as ChatGPT and Codex. OpenAI still calls this a preview. **Have GitHub Copilot?** It's free for students with the [GitHub Student Developer Pack](https://education.github.com/pack). Click **Set up Copilot** in Set up AI: Glazecode downloads GitHub's official Copilot add-on once (about 95 MB, checked against pinned checksums), signs in with your GitHub account, and lets you pick from your plan's models. Each message counts as one request on your Copilot plan, so suggestions while you type are turned off for Copilot (and for ChatGPT plans).
+
+A Claude Pro or Max plan can't be used this way: Anthropic doesn't allow other apps to use it, so Claude needs an API key.
 
 Connect as many as you like: the model menu under the chat box lists every model from every server you connected, so you can switch with one click.
 
@@ -91,7 +93,7 @@ ollama pull qwen2.5-coder:1.5b    # fast autocomplete
 Open Glazecode → **Connect model** (on the home screen or the status bar) → *Ollama* → pick the models. Done.
 
 Other options in the same dialog: **LM Studio**, **llama.cpp server**, **any OpenAI-compatible URL** (vLLM, LocalAI, a GPU box on your LAN, OpenRouter, Groq…), or **Anthropic-compatible** APIs.
-API keys and the ChatGPT sign-in are stored in the Windows Credential Manager, never in settings files or logs.
+API keys and the ChatGPT and Copilot sign-ins are stored in the Windows Credential Manager, never in settings files or logs.
 
 ## Features
 
@@ -125,7 +127,7 @@ VSCodium release (MIT, telemetry-free build of Code - OSS)
   = dist/Glazecode-Setup-x64-<ver>.exe  and  …-portable.zip
 ```
 
-The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 5,000 lines. You can read all of it in a weekend:
+The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 6,000 lines. The one exception is opt-in: GitHub's Copilot SDK, downloaded on first use for people who pick Copilot (`ai/src/copilot.js`). You can read all of it in a weekend:
 
 | File | What it does |
 |---|---|

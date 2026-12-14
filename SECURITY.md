@@ -13,6 +13,8 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | You use the GitHub panel | `api.github.com` | Your GitHub sign-in, and on Publish/Push the project files listed in the panel (never `.env`, keys, `node_modules` or files in `.gitignore`) | Don't sign in to GitHub |
 | You click **Continue with ChatGPT** | `auth.openai.com` in your browser, then a one-time code back to `127.0.0.1` on your own PC | Sign-in happens on OpenAI's page; Glazecode only gets a token for your plan | Don't sign in |
 | You use your ChatGPT plan as your AI | `api.openai.com/v1/responses` and `auth.openai.com` (to renew the sign-in every hour) | The same as a chat, with `store: false` | Sign out in Settings → AI setup |
+| You click **Set up Copilot** (once) | `registry.npmjs.org` | Downloads GitHub's official Copilot add-on: `@microsoft/copilot-sdk` 2.0.12, its Windows runtime and 3 small helper packages, about 95 MB. Each file is checked against a SHA-512 that is written into Glazecode's code, so a changed file is never used | Don't set up Copilot |
+| You use GitHub Copilot as your AI | GitHub's servers (`api.githubcopilot.com`, `api.github.com`), **sent by GitHub's Copilot add-on**, not by Glazecode | The same as a chat, signed in with your GitHub account | Stop using Copilot in Settings → AI setup |
 | You pick GitHub Models as your AI | `models.github.ai` | The same as a chat | Pick another provider |
 | The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
 | You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
@@ -25,7 +27,9 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 
 **What is never sent:** telemetry, crash reports, usage analytics, an account ID, or your code to anyone except your own model endpoint. Telemetry is compiled out of VSCodium, and Glazecode sets `enableTelemetry: false` (see `build/patch-app.js`).
 
-**API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this). The same goes for the **ChatGPT sign-in**: its tokens live only in the Credential Manager, the traffic log shows token requests without the codes or tokens, and signing out revokes the sign-in at OpenAI.
+**API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this). **GitHub Copilot** runs GitHub's own runtime (`copilot-runtime.exe`, signed by GitHub) as a separate process. Glazecode starts it with its tools, memory and cross-session store off, with Copilot's own telemetry switched off (`COPILOT_TELEMETRY_DISABLED=true` and `telemetryEnabled: false`), and with a clean environment so no other tokens from your PC reach it. The traffic log shows every prompt Glazecode hands to Copilot and every answer, but the runtime's own HTTPS requests to GitHub happen inside GitHub's code, so they don't appear there. GitHub's servers still see your requests, as with any cloud model. The add-on lives in Glazecode's own storage folder; **Stop and remove the add-on** deletes it.
+
+The same goes for the **ChatGPT sign-in**: its tokens live only in the Credential Manager, the traffic log shows token requests without the codes or tokens, and signing out revokes the sign-in at OpenAI.
 
 ## What Glazecode does on your PC
 

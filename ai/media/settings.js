@@ -294,8 +294,8 @@
     try { host = new URL(v.baseUrl).host; } catch { /* keep */ }
     $('#stModel').textContent = v.chatModel || 'no model chosen yet';
     $('#stModel').classList.toggle('none', !v.chatModel);
-    const plan = v.apiType === 'chatgpt';
-    $('#stHost').textContent = plan ? 'ChatGPT plan · no API key needed' : `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
+    const plan = v.apiType === 'chatgpt' || v.apiType === 'copilot';
+    $('#stHost').textContent = plan ? `${v.apiType === 'copilot' ? 'GitHub Copilot' : 'ChatGPT plan'} · no API key needed` : `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
     $('#keyBtn').textContent = plan ? 'Sign in again…' : state.hasKey ? 'Change API key…' : 'Set API key…';
     $('#chatsDesc').textContent = `${state.chats} chat${state.chats === 1 ? '' : 's'} stored on this PC only.`;
     $('#ver').textContent = state.version ? `Glazecode ${state.version}` : '';
@@ -429,7 +429,7 @@
       <div class="su-head">
         <div class="su-icon"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5H7z"/></svg></div>
         <div class="txt"><div class="label">Or use a cloud AI</div>
-          <div class="desc">Best for older PCs and for the strongest models. Already pay for ChatGPT? Sign in and use your plan. Otherwise pick a provider below: several have a free tier, and the rest charge per use (a small app usually costs cents).</div></div>
+          <div class="desc">Best for older PCs and for the strongest models. Already pay for ChatGPT or have GitHub Copilot (free for students)? Use your plan. Otherwise pick a provider below: several have a free tier, and the rest charge per use (a small app usually costs cents).</div></div>
       </div>
       <div class="plan" id="plan"></div>
       <div class="clouds" id="clouds"></div>`;
@@ -446,9 +446,35 @@
   }
 
   let planState = {};
+  let copilotState = {};
   function renderPlan() {
     const box = $('#plan');
     if (!box) return;
+    box.innerHTML = chatgptCard() + copilotCard();
+    box.querySelectorAll('.mark').forEach((m) => m.style.setProperty('--c', m.dataset.c));
+  }
+
+  const extIcon = '<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg>';
+  function copilotCard() {
+    const p = state.copilot || {};
+    const st = copilotState;
+    const busy = p.busy || st.busy;
+    const gh = { icon: (state.cloud || []).map((c) => c.id === 'github' && c.icon).find(Boolean) };
+    let btns;
+    if (busy) btns = '<button class="btn small" data-cop="cancel">Cancel</button>';
+    else if (p.connected) btns = `<button class="btn small" data-cop="usage">See usage${extIcon}</button><button class="btn small${p.active ? '' : ' primary'}" data-cop="go">${p.active ? 'Change model' : 'Use it'}</button><button class="btn small" data-cop="off">Stop using</button>`;
+    else btns = `<button class="btn small primary" data-cop="go">${p.installed ? 'Use GitHub Copilot' : `Set up Copilot (${p.sizeMB || 95} MB)`}</button>`;
+    const text = p.connected
+      ? 'Each message in Glazecode counts as one request on your Copilot plan. Suggestions while you type are off, so they don\'t use it up.'
+      : 'Have Copilot? It\'s free for students with the GitHub Student Developer Pack. Glazecode downloads GitHub\'s official Copilot add-on once and signs in with your GitHub account.';
+    return `<div class="cloud wide${p.active ? ' active' : ''}">
+      <div class="c-top"><span class="mark${gh.icon ? ' logo' : ''}" data-c="#24292f">${logo(gh) || 'GH'}</span><div><b>GitHub Copilot</b>${p.active ? '<em>connected</em>' : p.connected ? '<em>ready</em>' : ''}<p>${text}</p></div></div>
+      <div class="c-btns">${btns}</div>
+      ${st.text || busy ? `<div class="c-st ${busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text || 'Working…')}</div>` : ''}
+    </div>`;
+  }
+
+  function chatgptCard() {
     const p = state.chatgpt || {};
     const openai = (state.cloud || []).find((c) => c.id === 'openai');
     const st = planState;
@@ -458,12 +484,11 @@
     else if (p.signedIn) btns = `<button class="btn small" data-plan="usage">See usage<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small${p.active ? '' : ' primary'}" data-plan="in">${p.active ? 'Change model' : 'Use it'}</button><button class="btn small" data-plan="out">Sign out</button>`;
     else btns = '<button class="btn small primary" data-plan="in">Continue with ChatGPT</button>';
     const who = p.signedIn ? `Signed in${p.email ? ` as ${esc(p.email)}` : ''}. Requests count toward your plan's limits, which are shared with ChatGPT and Codex.` : 'Have ChatGPT Plus, Pro, Business or Go? Sign in once and Glazecode uses your plan instead of an API key. You sign in on OpenAI\'s own page, so Glazecode never sees your password.';
-    box.innerHTML = `<div class="cloud wide${p.active ? ' active' : ''}">
+    return `<div class="cloud wide${p.active ? ' active' : ''}">
       <div class="c-top"><span class="mark${openai && openai.icon ? ' logo' : ''}" data-c="${esc((openai && openai.icon && openai.icon.bg) || '#10a37f')}">${(openai && logo(openai)) || 'AI'}</span><div><b>Sign in with ChatGPT</b>${p.active ? '<em>connected</em>' : p.signedIn ? '<em>signed in</em>' : ''}<p>${who}</p></div></div>
       <div class="c-btns">${btns}</div>
       ${st.text || busy ? `<div class="c-st ${busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text || (p.signedIn ? 'Asking which models your plan includes…' : 'Waiting for you to sign in in your browser…'))}</div>` : ''}
     </div>`;
-    box.querySelectorAll('.mark').forEach((m) => m.style.setProperty('--c', m.dataset.c));
   }
 
   const cloudState = {};
@@ -513,6 +538,13 @@
       const act = pl.dataset.plan;
       if (act === 'in') { planState = { busy: true }; renderPlan(); }
       send({ type: { in: 'chatgptSignIn', out: 'chatgptSignOut', cancel: 'chatgptCancel', usage: 'chatgptUsage' }[act] });
+    }
+    const cp = t.closest('[data-cop]');
+    if (cp) {
+      press(cp);
+      const act = cp.dataset.cop;
+      if (act === 'go') { copilotState = { busy: true }; renderPlan(); }
+      send({ type: { go: 'copilotConnect', off: 'copilotSignOut', cancel: 'copilotCancel', usage: 'copilotUsage' }[act] });
     }
   });
 
@@ -638,6 +670,7 @@
     if (m.type === 'setupDone') setupDone(m);
     if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
     if (m.type === 'chatgpt') { planState = m.cancelled ? {} : m; renderPlan(); }
+    if (m.type === 'copilot') { copilotState = m.cancelled ? {} : m; renderPlan(); }
     if (m.type === 'goto') { const s = document.getElementById('sec-' + m.id); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     if (m.type === 'state') { const firstAgents = !state.agents; state = m; paint(); renderPlan(); renderClouds(); renderSupport(); renderAgents(firstAgents); renderConnections(); renderTeam(); document.body.classList.add('ready'); }
     if (m.type === 'test') {

@@ -26,7 +26,7 @@ const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').
 const random = (n = 32) => b64url(crypto.randomBytes(n));
 
 class SignInNeeded extends Error {
-  constructor(msg) { super(msg || 'Your ChatGPT sign-in has ended. Sign in again in Settings → AI setup.'); this.name = 'SignInNeeded'; this.status = 401; this.plan = true; }
+  constructor(msg) { super(msg || 'Your ChatGPT sign-in has ended. Sign in again in Settings → AI setup.'); this.name = 'SignInNeeded'; this.status = 401; this.plan = true; this.signInLabel = 'Sign in with ChatGPT'; }
 }
 
 /** The address the browser opens. Pure, so the self-test can check it. */
@@ -284,7 +284,7 @@ function errorFrom(status, j, text = '') {
   };
   const e = new Error(MSG[code] || err.message || j.detail || `ChatGPT answered ${status || 'with an error'}${text ? `: ${text.slice(0, 300)}` : ''}`);
   e.status = status; e.code = code; e.plan = true;
-  if (status === 401) e.name = 'SignInNeeded';
+  if (status === 401) { e.name = 'SignInNeeded'; e.signInLabel = 'Sign in with ChatGPT'; }
   e.retryable = status === 503 || code === 'subscription_sharing_usage_unavailable' || code === 'subscription_sharing_user_unavailable';
   if (code === 'subscription_sharing_invalid_user') { e.name = 'SignInNeeded'; saveSession(null).catch(() => {}); }
   return e;

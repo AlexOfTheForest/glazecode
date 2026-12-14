@@ -2,13 +2,15 @@
 //  - "openai":    POST {baseUrl}/chat/completions  (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, ...)
 //  - "anthropic": POST {baseUrl}/messages
 //  - "chatgpt":   POST api.openai.com/v1/responses, paid for by the user's ChatGPT plan (see chatgpt.js)
+//  - "copilot":   GitHub's Copilot runtime, paid for by the user's Copilot plan (see copilot.js)
 // No SDKs, no dependencies: plain fetch, so it's easy to audit.
 const vscode = require('vscode');
 const log = require('./log');
 const chatgpt = require('./chatgpt');
+const copilot = require('./copilot');
 
 let secrets;
-function init(context) { secrets = context.secrets; chatgpt.init(context); }
+function init(context) { secrets = context.secrets; chatgpt.init(context); copilot.init(context); }
 
 class NotConfiguredError extends Error {
   constructor() { super('No AI model is connected yet. Run "Glazecode: Connect AI Model…".'); this.name = 'NotConfiguredError'; }
@@ -116,6 +118,7 @@ async function* streamChat(opts) {
   const c = opts.server ? { ...config(), extraHeaders: {}, ...opts.server, baseUrl: String(opts.server.baseUrl).replace(/\/+$/, '') } : config();
   const model = opts.model || c.chatModel;
   if (!c.baseUrl || !model) throw new NotConfiguredError();
+  if (c.apiType === 'copilot') { yield* copilotChat(opts, model); return; }
   const temperature = opts.temperature ?? c.temperature;
   const maxTokens = opts.maxTokens || c.maxTokens;
 
@@ -183,6 +186,26 @@ async function* streamChat(opts) {
   }
 }
 
+/** Copilot runs through GitHub's own runtime instead of HTTP; the log still shows what was asked and answered. */
+async function* copilotChat(opts, model) {
+  const entry = log.start({ purpose: opts.purpose, method: 'RPC', url: 'GitHub Copilot runtime (this PC) → api.githubcopilot.com', headers: {}, body: { model, system: opts.system, messages: opts.messages } });
+  if (opts.onRequest) opts.onRequest(entry);
+  let text = '';
+  let outcome = { error: 'stopped by user' };
+  try {
+    for await (const d of copilot.stream({ model, system: opts.system, messages: opts.messages, signal: opts.signal, onFinish: opts.onFinish })) {
+      text += d;
+      yield d;
+    }
+    outcome = { status: 'ok' };
+  } catch (e) {
+    outcome = { error: e.name === 'AbortError' ? 'cancelled' : e.message };
+    throw e;
+  } finally {
+    log.finish(entry, { response: text, ...outcome });
+  }
+}
+
 /** Convenience: run streamChat to completion and return the full text. */
 async function chat(opts) {
   let out = '';
@@ -219,6 +242,7 @@ async function completeFim({ prompt, suffix, model, signal, maxTokens = 128, sto
 /** List models offered by an endpoint (GET {baseUrl}/models). */
 async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHeaders) {
   if (apiType === 'chatgpt') return chatgpt.listModels();
+  if (apiType === 'copilot') return (await copilot.listModels()).map((m) => m.id);
   baseUrl = baseUrl.replace(/\/+$/, '');
   // GitHub Models lists its models in a catalogue next to the inference address
   const url = baseUrl === 'https://models.github.ai/inference' ? 'https://models.github.ai/catalog/models' : `${baseUrl}/models`;
