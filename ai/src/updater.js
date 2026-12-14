@@ -43,6 +43,16 @@ function newer(a, b) {
   return false;
 }
 
+/**
+ * A release is announced only once its files are attached: the build adds them a while after the
+ * release is published. Before that, Update would have nothing to install.
+ */
+function ready(assets, selfInstall) {
+  const names = (assets || []).map((a) => a.name);
+  const setup = names.some((n) => /Setup-x64-.*\.exe$/i.test(n));
+  return selfInstall ? setup && names.includes('SHA256SUMS.txt') : setup || names.some((n) => /\.zip$/i.test(n));
+}
+
 async function getJson(url, purpose) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Glazecode-Updater' };
   const entry = log.start({ purpose, method: 'GET', url, headers });
@@ -69,7 +79,12 @@ async function check(manual = false) {
     const assets = rel.assets || [];
     const setup = assets.find((a) => /Setup-x64-.*\.exe$/i.test(a.name));
     const sums = assets.find((a) => a.name === 'SHA256SUMS.txt');
-    if (latest && newer(latest, info.version)) {
+    if (latest && newer(latest, info.version) && !ready(assets, canSelfInstall())) {
+      available = null;
+      changed.fire();
+      render();
+      if (manual) vscode.window.showInformationMessage(`Glazecode ${latest} is still being built on GitHub. Try again in a few minutes.`);
+    } else if (latest && newer(latest, info.version)) {
       const isNew = !available || available.version !== latest;
       available = {
         version: latest,
@@ -167,7 +182,9 @@ function signature(file) {
 
 async function install() {
   if (busy) return;
-  if (!available) { await check(true); if (!available) return; }
+  // check again first: the files may have been added since the last check
+  await check(false);
+  if (!available) { await check(true); return; }
   if (!canSelfInstall() || !available.setup) { openReleaseNotes(); return; }
   if (!available.sums) {
     vscode.window.showErrorMessage('This release has no SHA256SUMS.txt, so it cannot be verified. Download it manually from GitHub.');
@@ -248,7 +265,7 @@ function init(context) {
 }
 
 module.exports = {
-  init, check, install, openReleaseNotes, newer,
+  init, check, install, openReleaseNotes, newer, ready,
   available: () => available,
   busy: () => busy,
   currentVersion: () => info && info.version,

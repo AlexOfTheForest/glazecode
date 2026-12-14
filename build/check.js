@@ -241,6 +241,12 @@ const server = http.createServer((req, res) => {
     log.count() >= 6 ? ok(`traffic log recorded ${log.count()} requests`) : bad('log count too low');
 
     const { newer } = require(path.join(ai, 'src', 'updater.js'));
+    {
+      const { ready } = require(path.join(ai, 'src', 'updater.js'));
+      const files = [{ name: 'Glazecode-Setup-x64-0.4.0.exe' }, { name: 'Glazecode-win32-x64-0.4.0-portable.zip' }, { name: 'SHA256SUMS.txt' }];
+      !ready([], true) && !ready([{ name: 'Glazecode-Setup-x64-0.4.0.exe' }], true) && ready(files, true) && ready(files.slice(1, 2), false) && !ready([], false)
+        ? ok('updater: a new version is offered only once its installer is attached') : bad('updater: ready');
+    }
     newer('0.2.0', '0.1.9') && newer('1.10.0', '1.9.3') && !newer('0.1.0', '0.1.0') && !newer('0.1.0', '0.2.0')
       ? ok('updater version comparison') : bad('updater version comparison');
     {
