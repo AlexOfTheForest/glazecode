@@ -2,7 +2,7 @@
   "name": "glazecode-ai",
   "displayName": "Glazecode AI",
   "description": "Glazecode core: AI chat, inline edit and autocomplete with your OWN models, plus the Glazecode theme and home screen. No account, no telemetry, every request logged.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "glazecode",
   "license": "MIT",
   "engines": {
