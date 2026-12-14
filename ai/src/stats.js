@@ -111,7 +111,7 @@ async function maybeAsk() {
   const yes = 'Share counts';
   const what = 'What is sent?';
   const pick = await vscode.window.showInformationMessage(
-    'Help make Glazecode\'s AI better? Glazecode can send anonymous daily counts of which automatic repairs and checks ran. Never your code, prompts or file names. You can turn it off any time in Settings.',
+    'Help make Glazecode\'s AI better? Glazecode can send daily counts of which automatic repairs and checks ran. Everything is anonymous: no id, and never your code, prompts or file names. You can turn it off any time in Settings.',
     yes, what, 'No thanks');
   if (pick === yes) await vscode.workspace.getConfiguration('glazecode').update('shareCounts', true, vscode.ConfigurationTarget.Global);
   if (pick === what) vscode.env.openExternal(vscode.Uri.parse('https://github.com/AlexOfTheForest/glazecode/blob/main/PRIVACY.md'));

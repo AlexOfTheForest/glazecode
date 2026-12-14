@@ -604,7 +604,7 @@
         "glazecode.shareCounts": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Help improve Glazecode: once a day, send anonymous counts of which automatic repairs and checks ran (for example \"the header menu repair ran 3 times\"), so the most common mistakes get fixed first. Never your code, prompts, file or folder names, model names or any id. Off by default. [Show what is sent](command:glazecode.showSharedCounts) · [Privacy](https://github.com/AlexOfTheForest/glazecode/blob/main/PRIVACY.md)"
+          "markdownDescription": "Help improve Glazecode: once a day, send counts of which automatic repairs and checks ran (for example \"the header menu repair ran 3 times\"), so the most common mistakes get fixed first. Everything is anonymous: never your code, prompts, file or folder names, model names or any id. Off by default. [Show what is sent](command:glazecode.showSharedCounts) · [Privacy](https://github.com/AlexOfTheForest/glazecode/blob/main/PRIVACY.md)"
         }
       }
     },

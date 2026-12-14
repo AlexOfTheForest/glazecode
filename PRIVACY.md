@@ -6,6 +6,8 @@ Glazecode sends your code and prompts only to the AI model you connect. Nothing 
 
 Small AI models make the same kinds of mistakes again and again, for example a phone menu that doesn't close or text that can't be read on a coloured background. Glazecode repairs many of them automatically. If you allow it, Glazecode tells us once a day how often each repair and check ran, so we can fix the most common causes first.
 
+**Everything is anonymous.** There is no id, account or anything else that could tell us who you are, or link one day's counts to the next.
+
 **It is off by default.** The first time you start Glazecode, it asks whether you want to help. If you close the question without answering, it stays off and Glazecode doesn't ask again. You can change it any time in Settings → `glazecode.shareCounts`.
 
 ### What is sent
