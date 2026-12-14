@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which local AI model for coding can your PC run? (8, 16, 32 GB) | Glazecode</title>
+<meta name="description" content="Which coding model runs well on your own computer: what fits on an 8, 12, 16 or 24 GB graphics card, on the processor alone with 8, 16 or 32 GB of memory, and on Apple Silicon Macs. With download sizes and memory needs for Qwen2.5 Coder 1.5B to 32B.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Which local AI model for coding can your PC run?">
+<meta property="og:description" content="What fits on your graphics card, your processor or your Mac, with sizes and memory needs.">
+<meta property="og:url" content="https://alexoftheforest.github.io/glazecode/best-local-coding-model/">
+<meta property="og:image" content="https://alexoftheforest.github.io/glazecode/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://alexoftheforest.github.io/glazecode/best-local-coding-model/">
+<link rel="stylesheet" href="../guide.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Which local AI model for coding can your PC run?","dateModified":"2026-12-14","author":{"@type":"Organization","name":"Glazecode contributors","url":"https://github.com/AlexOfTheForest/glazecode"},"image":"https://alexoftheforest.github.io/glazecode/social.png","mainEntityOfPage":"https://alexoftheforest.github.io/glazecode/best-local-coding-model/"}</script>
+</head>
+<body>
+
+<nav>
+  <div class="in">
+    <a class="brand" href="../"><svg viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#1c1b19"/><rect x="9.8" y="8.9" width="4.4" height="8.1" fill="#a585f2"/><g fill="none" stroke="#e8e4dc" stroke-width="1.3"><rect x="5" y="5" width="9.2" height="11.1"/><rect x="9.8" y="7.9" width="9.2" height="11.1"/></g></svg><span class="mono">glazecode</span></a>
+    <div class="links">
+      <a href="../ollama-code-editor/">Ollama guide</a>
+      <a href="../free-cursor-alternative/">vs Cursor</a>
+      <a href="https://github.com/AlexOfTheForest/glazecode">GitHub</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download</a>
+    </div>
+  </div>
+</nav>
+
+<article>
+  <p class="crumb"><a href="../">Glazecode</a> / Guides</p>
+  <h1>Which local AI model for coding can your PC run?</h1>
+  <p class="lead">The short answer: as big a model as fits on your graphics card, with a little room to spare. Here's what that means for common computers, with the numbers Glazecode itself uses when it checks your PC.</p>
+
+  <h2>The models</h2>
+  <p>Glazecode recommends the Qwen2.5 Coder family from the Ollama library: open models trained for code, in five sizes. Bigger is smarter and slower.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Model</th><th>Download</th><th>Memory to run</th><th>Good for</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen2.5 Coder 1.5B</td><td>1.0 GB</td><td>about 2.2 GB</td><td>Autocomplete, very quick fixes</td></tr>
+        <tr><td>Qwen2.5 Coder 3B</td><td>1.9 GB</td><td>about 3.4 GB</td><td>Simple websites and small apps</td></tr>
+        <tr><td>Qwen2.5 Coder 7B</td><td>4.7 GB</td><td>about 6.2 GB</td><td>The all-rounder: websites, React apps, bug fixes</td></tr>
+        <tr><td>Qwen2.5 Coder 14B</td><td>9.0 GB</td><td>about 11 GB</td><td>Noticeably better code</td></tr>
+        <tr><td>Qwen2.5 Coder 32B</td><td>20 GB</td><td>about 22 GB</td><td>The best quality of the five</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>"Memory to run" is what the model needs with a normal amount of context. A model runs fast when all of it fits in the memory of your graphics card. If it doesn't, it runs partly or fully on the processor, which works, but writes a whole page in minutes instead of seconds.</p>
+
+  <h2>With a graphics card (NVIDIA or AMD)</h2>
+  <p>Look up how much memory your card has (VRAM, not your computer's memory) and keep about 1 GB free for your screen:</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Graphics memory</th><th>Best fit</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td>4 GB</td><td>1.5B, or 3B partly on the card</td><td>Fine for autocomplete and small fixes</td></tr>
+        <tr><td>6 GB</td><td>3B, or 7B partly on the card</td><td>7B is usable, a bit slower</td></tr>
+        <tr><td>8 GB</td><td class="us">7B</td><td>The sweet spot for most people</td></tr>
+        <tr><td>12 GB</td><td class="us">14B</td><td>Just fits; 7B with lots of room for context</td></tr>
+        <tr><td>16 GB</td><td class="us">14B</td><td>Comfortable, with room for long files</td></tr>
+        <tr><td>24 GB</td><td class="us">32B</td><td>The best quality you can run at home on one card</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Without a graphics card</h2>
+  <p>On the processor alone, plan on the model using a bit under half of your memory, so the system, your browser and the editor still have room. And expect it to be slower: on a processor, 3B is comfortable, while 7B and up answer slowly.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Computer memory</th><th>Runs comfortably</th><th>Runs, but slowly</th></tr></thead>
+      <tbody>
+        <tr><td>8 GB</td><td>1.5B, 3B</td><td>Nothing bigger</td></tr>
+        <tr><td>16 GB</td><td>1.5B, 3B</td><td>7B</td></tr>
+        <tr><td>32 GB</td><td>1.5B, 3B</td><td>7B, 14B</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Honestly, if you have no graphics card and less than 16 GB, a cloud model will be a much better experience for anything but small fixes. Several providers have a free tier with daily limits, such as Groq, GitHub Models and the free models on OpenRouter. Glazecode works with all of them using your own key.</p>
+
+  <h2>On a Mac</h2>
+  <p>Apple Silicon Macs (M1 and newer) share one pool of memory between the processor and the graphics, and Ollama runs models on the graphics part. macOS lets the graphics use roughly two thirds of the memory, so as a rough guide:</p>
+  <ul>
+    <li><b>8 GB:</b> 3B. 7B fits, but leaves little room for anything else.</li>
+    <li><b>16 GB:</b> 7B runs well.</li>
+    <li><b>24 to 32 GB:</b> 14B.</li>
+    <li><b>48 GB or more:</b> 32B.</li>
+  </ul>
+  <p>Intel Macs run models on the processor, so use the table for computers without a graphics card.</p>
+
+  <h2>Let your PC decide</h2>
+  <p>You don't have to work this out yourself. In Glazecode, <b>Set up AI → Check my PC</b> reads your memory, graphics card and free disk space, rates every model and recommends one. On Windows it then installs Ollama and the model with one click; on macOS and Linux you install Ollama from <a href="https://ollama.com/download">ollama.com</a> and Glazecode downloads the model. The <a href="../ollama-code-editor/">step-by-step guide</a> walks through it.</p>
+
+  <div class="cta">
+    <h2>Find out in one click</h2>
+    <p>Glazecode is free and open source, for Windows, macOS and Linux.</p>
+    <div class="row">
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download Glazecode</a>
+      <a class="btn sec" href="../ollama-code-editor/">Read the setup guide</a>
+    </div>
+  </div>
+
+  <div class="more">
+    <h2>More guides</h2>
+    <ul>
+      <li><a href="../ollama-code-editor/">How to code with a local AI model using Ollama</a></li>
+      <li><a href="../free-cursor-alternative/">A free Cursor alternative that runs on your own model</a></li>
+    </ul>
+  </div>
+</article>
+
+<footer>
+  <div class="in">
+    <span>Glazecode · MIT licensed · Built on VSCodium</span>
+    <a href="https://github.com/AlexOfTheForest/glazecode/issues">Report a bug</a>
+    <a class="sp" href="https://ko-fi.com/AlexOfTheForest">Support on Ko-fi</a>
+  </div>
+</footer>
+</body>
+</html>

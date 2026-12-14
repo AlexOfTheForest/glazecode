@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to code with a local AI model using Ollama | Glazecode</title>
+<meta name="description" content="Step by step: run an AI coding model on your own computer with Ollama and use it in a free code editor for chat, an Agent that writes files, live preview and autocomplete. Windows, macOS and Linux.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="How to code with a local AI model using Ollama">
+<meta property="og:description" content="Run a coding model on your own computer and let it build with you. Free, step by step.">
+<meta property="og:url" content="https://alexoftheforest.github.io/glazecode/ollama-code-editor/">
+<meta property="og:image" content="https://alexoftheforest.github.io/glazecode/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://alexoftheforest.github.io/glazecode/ollama-code-editor/">
+<link rel="stylesheet" href="../guide.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to code with a local AI model using Ollama","description":"Run an AI coding model on your own computer with Ollama and use it in Glazecode, a free code editor.","totalTime":"PT15M","tool":[{"@type":"HowToTool","name":"Glazecode"},{"@type":"HowToTool","name":"Ollama"}],"step":[{"@type":"HowToStep","name":"Install Glazecode","text":"Download Glazecode for Windows, macOS or Linux from the GitHub releases page and install it."},{"@type":"HowToStep","name":"Check your PC","text":"Click Set up AI, then Check my PC. Glazecode looks at your memory, graphics card and free disk space and recommends a coding model."},{"@type":"HowToStep","name":"Install Ollama and the model","text":"On Windows, one click installs Ollama and downloads the model. On macOS and Linux, install Ollama from ollama.com, then Glazecode downloads the model."},{"@type":"HowToStep","name":"Describe what you want","text":"Open the chat in Agent mode and describe what you want to build. The Agent writes the files and opens a live preview."}]}</script>
+</head>
+<body>
+
+<nav>
+  <div class="in">
+    <a class="brand" href="../"><svg viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#1c1b19"/><rect x="9.8" y="8.9" width="4.4" height="8.1" fill="#a585f2"/><g fill="none" stroke="#e8e4dc" stroke-width="1.3"><rect x="5" y="5" width="9.2" height="11.1"/><rect x="9.8" y="7.9" width="9.2" height="11.1"/></g></svg><span class="mono">glazecode</span></a>
+    <div class="links">
+      <a href="../free-cursor-alternative/">vs Cursor</a>
+      <a href="../best-local-coding-model/">Which model?</a>
+      <a href="https://github.com/AlexOfTheForest/glazecode">GitHub</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download</a>
+    </div>
+  </div>
+</nav>
+
+<article>
+  <p class="crumb"><a href="../">Glazecode</a> / Guides</p>
+  <h1>How to code with a local AI model using Ollama</h1>
+  <p class="lead">You don't need a subscription to code with AI. A coding model can run on your own computer with Ollama, for free, and your code never leaves it. This guide gets you from nothing to a working setup in about fifteen minutes, most of it download time.</p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>A computer with Windows 10 or 11, macOS (Apple Silicon or Intel) or 64-bit Linux.</li>
+    <li><b>At least 8 GB of memory.</b> 16 GB or a graphics card with 8 GB or more makes a big difference. See <a href="../best-local-coding-model/">which model your PC can run</a>.</li>
+    <li>5 to 25 GB of free disk space, depending on the model.</li>
+  </ul>
+
+  <h2>1. Install Glazecode</h2>
+  <p>Download it from the <a href="https://github.com/AlexOfTheForest/glazecode/releases/latest">releases page</a>: the Setup file on Windows, the <code>.dmg</code> on a Mac, the <code>.deb</code> or <code>.tar.gz</code> on Linux. There's also a portable zip for Windows if you'd rather not install anything.</p>
+  <p>On a Mac, the first start asks for permission because Glazecode isn't signed with a paid Apple developer account yet. Open it once from System Settings → Privacy &amp; Security → Open Anyway.</p>
+
+  <h2>2. Let it check your PC</h2>
+  <p>Click <b>Set up AI</b>, then <b>Check my PC</b>. Glazecode looks at your memory, graphics card and free disk space, and rates each coding model: fast on your graphics card, fine on your processor, slow, or too big. It recommends the best one that runs well and tells you plainly when a cloud model would be the better choice.</p>
+
+  <h2>3. Install Ollama and the model</h2>
+  <p><b>On Windows</b>, one click downloads the official Ollama installer, checks that it's really signed by Ollama, installs it and downloads the model.</p>
+  <p><b>On macOS</b>, get Ollama from <a href="https://ollama.com/download">ollama.com/download</a> and open it once. <b>On Linux</b>, install it with the command from the same page. Then go back to Glazecode, and it downloads the model for you.</p>
+  <p>Already using Ollama? Glazecode finds the models you have and lets you pick one. LM Studio, llama.cpp and any other server with an OpenAI-compatible API work too: enter its address in the settings.</p>
+
+  <h2>4. Describe what you want</h2>
+  <p>Open the chat, switch to <b>Agent</b> and describe what you want in your own words, for example <i>"a one-page website for a small bakery with a menu and opening hours"</i>. The Agent plans it, writes the files into a project folder and opens a live preview next to the code. After each step, Glazecode runs the project, collects errors and lets the model fix them.</p>
+  <p>Everything the model is sent and everything it answers shows up in the traffic log, so you can see exactly what's going on.</p>
+
+  <h2>Getting good results from a small model</h2>
+  <p>Models that fit on a normal computer (7 to 14 billion parameters) are much smaller than the cloud models behind paid editors. They're good, but they need a bit of help:</p>
+  <ul>
+    <li><b>Keep step-by-step mode on.</b> Big requests are split into a short plan and built one part at a time, which small models handle far better than one huge answer.</li>
+    <li><b>Ask for one thing at a time</b> when you change something: "make the header sticky" works better than five changes in one message.</li>
+    <li><b>Turn on autocomplete with a smaller model</b>, such as Qwen2.5 Coder 1.5B, so suggestions come quickly while the bigger model does the chat.</li>
+    <li><b>For bigger projects, use 14B or more</b>, or connect a cloud model with your own key for the hard parts. Some providers have free tiers.</li>
+  </ul>
+
+  <div class="cta">
+    <h2>Ready to try it?</h2>
+    <p>Free and open source. No account, no telemetry.</p>
+    <div class="row">
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download Glazecode</a>
+      <a class="btn sec" href="../best-local-coding-model/">Which model fits my PC?</a>
+    </div>
+  </div>
+
+  <div class="more">
+    <h2>More guides</h2>
+    <ul>
+      <li><a href="../best-local-coding-model/">Which local AI model for coding can your PC run?</a></li>
+      <li><a href="../free-cursor-alternative/">A free Cursor alternative that runs on your own model</a></li>
+    </ul>
+  </div>
+</article>
+
+<footer>
+  <div class="in">
+    <span>Glazecode · MIT licensed · Built on VSCodium</span>
+    <a href="https://github.com/AlexOfTheForest/glazecode/issues">Report a bug</a>
+    <a class="sp" href="https://ko-fi.com/AlexOfTheForest">Support on Ko-fi</a>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,54 @@
+:root { --bg: #000; --fg: #f5f5f7; --dim: #86868b; --line: #26241f; --card: #0f0e0d; --vio: #a585f2; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.65 "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: #c3adff; }
+.mono { font-family: "Cascadia Code", Consolas, monospace; }
+
+nav { position: sticky; top: 0; z-index: 5; background: rgba(0,0,0,.72); backdrop-filter: saturate(1.6) blur(18px); border-bottom: 1px solid #1a1917; }
+nav .in { max-width: 1120px; margin: 0 auto; padding: 0 28px; display: flex; align-items: center; gap: 28px; height: 58px; }
+nav .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 19px; color: var(--fg); }
+nav .brand svg { width: 26px; height: 26px; }
+nav .links { margin-left: auto; display: flex; gap: 26px; align-items: center; font-size: 15px; }
+nav .links a { text-decoration: none; color: #c9c6c0; }
+nav .links a:hover { color: var(--fg); }
+
+.btn { display: inline-flex; align-items: center; gap: 9px; padding: 12px 24px; border-radius: 999px; font-weight: 600; text-decoration: none; font-size: 17px; }
+.btn.pri { background: var(--vio); color: #0b0a12; }
+.btn.pri:hover { background: #b89cf6; }
+.btn.sec { color: var(--fg); box-shadow: inset 0 0 0 1px #3a3732; }
+nav .btn { padding: 7px 16px; font-size: 14px; }
+nav .links a.btn.pri { color: #0b0a12; }
+
+article { max-width: 760px; margin: 0 auto; padding: 72px 28px 40px; }
+.crumb { font-size: 14px; color: var(--dim); }
+.crumb a { color: var(--dim); }
+h1 { font-size: clamp(36px, 6vw, 56px); line-height: 1.08; letter-spacing: -.03em; margin: 14px 0 0; }
+.lead { font-size: 21px; color: var(--dim); margin: 20px 0 0; }
+h2 { font-size: 30px; letter-spacing: -.02em; line-height: 1.2; margin: 56px 0 0; }
+h3 { font-size: 21px; margin: 32px 0 0; }
+p, ul, ol { margin: 16px 0 0; }
+li + li { margin-top: 8px; }
+b, strong { font-weight: 600; }
+code { font-family: "Cascadia Code", Consolas, monospace; font-size: .88em; background: #16151a; border: 1px solid #24222b; border-radius: 6px; padding: 1px 6px; }
+.note { margin-top: 24px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: #c9c6c0; font-size: 16px; }
+
+.tbl { margin-top: 24px; border: 1px solid var(--line); border-radius: 16px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 16px; }
+th, td { text-align: left; padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top; }
+thead th { border-top: 0; background: #0c0b0a; color: var(--dim); font-size: 13px; text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+td.us { color: #d9ccff; }
+
+.cta { margin-top: 56px; padding: 36px 32px; border-radius: 20px; border: 1px solid var(--line); background: radial-gradient(closest-side at 50% 0, rgba(165,133,242,.16), transparent), var(--card); text-align: center; }
+.cta h2 { margin: 0; }
+.cta p { color: var(--dim); }
+.cta .row { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+
+.more { margin-top: 56px; border-top: 1px solid var(--line); padding-top: 28px; }
+.more h2 { font-size: 20px; margin: 0; }
+.more ul { list-style: none; padding: 0; }
+
+footer { border-top: 1px solid #1a1917; padding: 34px 0 50px; color: var(--dim); font-size: 14px; margin-top: 40px; }
+footer .in { max-width: 1120px; margin: 0 auto; padding: 0 28px; display: flex; gap: 22px; flex-wrap: wrap; }
+footer a { color: #c9c6c0; text-decoration: none; }
+footer .sp { margin-left: auto; }
+@media (max-width: 860px) { nav .links a:not(.btn) { display: none; } article { padding-top: 48px; } }

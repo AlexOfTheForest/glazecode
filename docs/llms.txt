@@ -1,0 +1,20 @@
+# Glazecode
+
+> Glazecode is a free, open-source (MIT) AI code editor for Windows, macOS and Linux, built on VSCodium. It works with a model the user chooses: one running on their own computer through Ollama, LM Studio or llama.cpp, or their own API key for OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, Groq, Mistral, GitHub Models or DeepSeek. No account, no subscription, no telemetry.
+
+Features: a chat about your code; an Agent that writes files into your project and opens a live preview, then runs the project, collects errors and lets the model fix them; autocomplete; Team mode (a planner, builders and a reviewer, each on a model you pick); GitHub built in; and a traffic log that shows every request sent to the model, including the system prompt. "Check my PC" reads the computer's memory, graphics card and free disk space and recommends a coding model (Qwen2.5 Coder 1.5B to 32B). On Windows it installs Ollama and the model with one click.
+
+It is made by one student developer. It is strongest at building websites and small web apps, and it does a lot to help small local models (7B to 14B) finish what they start.
+
+## Links
+
+- [Website](https://alexoftheforest.github.io/glazecode/): overview, download and FAQ
+- [Download](https://github.com/AlexOfTheForest/glazecode/releases/latest): installers for Windows (Setup and portable zip), macOS (.dmg for Apple Silicon and Intel) and Linux (.deb and .tar.gz)
+- [Source code](https://github.com/AlexOfTheForest/glazecode): README, license and issues
+- [Privacy](https://github.com/AlexOfTheForest/glazecode/blob/main/PRIVACY.md): what is and isn't sent anywhere
+
+## Guides
+
+- [A free Cursor alternative that runs on your own model](https://alexoftheforest.github.io/glazecode/free-cursor-alternative/): how Glazecode compares with Cursor and Continue
+- [How to code with a local AI model using Ollama](https://alexoftheforest.github.io/glazecode/ollama-code-editor/): setup, step by step
+- [Which local AI model for coding can your PC run?](https://alexoftheforest.github.io/glazecode/best-local-coding-model/): model sizes by graphics card, memory and Mac
