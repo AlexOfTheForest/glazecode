@@ -575,6 +575,17 @@ const server = http.createServer((req, res) => {
       expect(L.sortModels(L.CLOUD.find((p) => p.id === 'anthropic'), ['claude-haiku', 'claude-opus-x', 'claude-sonnet-x'])[0] === 'claude-sonnet-x', 'cloud: suggested model comes first');
       const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'ai', 'src', 'settings.js'), 'utf8');
       expect(/listModels\(p\.apiType, p\.baseUrl, key\.trim\(\), \{\}\)/.test(settingsSrc) && /dropExtraHeaders/.test(settingsSrc), 'cloud: old server headers are never sent to a new provider');
+      if (process.platform === 'win32') {
+        const ds = await L.drives();
+        expect(ds.length > 0 && ds.every((d) => /^[A-Z]:\\$/.test(d.root) && d.free >= 0 && d.size >= d.free), 'models folder: drives are listed with their free space');
+        const cur = await L.modelsDir();
+        let refused = '';
+        try { await L.moveModels(path.join(cur, 'inside')); } catch (e) { refused = e.message; }
+        expect(/not inside/.test(refused), 'models folder: a folder inside the current one is refused before Ollama is touched');
+        const hwNow = await L.detect();
+        expect(typeof hwNow.modelsDir === 'string' && hwNow.disk != null, 'models folder: free space is measured where the models are kept');
+      }
+      expect(/OLLAMA_MODELS: await modelsDir\(\)/.test(fs.readFileSync(path.join(__dirname, '..', 'ai', 'src', 'localai.js'), 'utf8')), 'models folder: Ollama is started with the chosen folder');
     } catch (e) {
       bad(`unexpected: ${e.stack}`);
     } finally {

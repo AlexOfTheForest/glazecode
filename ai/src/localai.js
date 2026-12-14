@@ -93,7 +93,102 @@ async function detectGpus() {
 }
 
 async function freeDisk(dir) {
-  try { const s = await fs.promises.statfs(dir); return (s.bavail * s.bsize) / GB; } catch { return null; }
+  // the folder may not exist yet: measure the nearest one that does
+  for (let d = dir; d; d = path.dirname(d) === d ? '' : path.dirname(d)) {
+    if (!fs.existsSync(d)) continue;
+    try { const s = await fs.promises.statfs(d); return (s.bavail * s.bsize) / GB; } catch { return null; }
+  }
+  return null;
+}
+
+// ---------- where Ollama keeps its models ----------
+
+const DEFAULT_MODELS = path.join(os.homedir(), '.ollama', 'models');
+
+/** Ollama reads OLLAMA_MODELS from the user's environment. Read it from Windows, not from our own (older) copy. */
+async function modelsDir() {
+  if (process.platform !== 'win32') return process.env.OLLAMA_MODELS || DEFAULT_MODELS;
+  const v = (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('OLLAMA_MODELS','User')"])).trim();
+  return v || process.env.OLLAMA_MODELS || DEFAULT_MODELS;
+}
+
+/** Drives that could hold models, with free space in GB, most free first. */
+async function drives() {
+  const out = [];
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    const root = `${letter}:\\`;
+    if (!fs.existsSync(root)) continue;
+    try {
+      const st = await fs.promises.statfs(root);
+      const free = (st.bavail * st.bsize) / GB, size = (st.blocks * st.bsize) / GB;
+      if (size > 1) out.push({ root, free, size });
+    } catch { /* drive not ready, e.g. an empty card reader */ }
+  }
+  return out.sort((a, b) => b.free - a.free);
+}
+
+/** Size of everything under a folder, in bytes. */
+function folderSize(dir) {
+  let n = 0;
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else try { n += fs.statSync(p).size; } catch { /* gone */ } } };
+  try { walk(dir); } catch { /* missing */ }
+  return n;
+}
+
+async function stopOllama() {
+  await Promise.all(['ollama app.exe', 'ollama.exe'].map((im) => run('taskkill.exe', ['/IM', im, '/F'], 10000)));
+  await new Promise((r) => setTimeout(r, 1500)); // let Windows release its files
+}
+
+/**
+ * Keep Ollama's models in another folder: stop Ollama, move the downloaded models there (if asked),
+ * save OLLAMA_MODELS for the user and start Ollama again. `progress(text, fraction)` reports along the way.
+ */
+async function moveModels(target, { move = true } = {}, progress = () => {}) {
+  target = path.resolve(target);
+  const from = path.resolve(await modelsDir());
+  if (target.toLowerCase() === from.toLowerCase()) return { moved: 0 };
+  const inside = (a, b) => { const r = path.relative(b, a); return r && !r.startsWith('..') && !path.isAbsolute(r); };
+  if (inside(target, from) || inside(from, target)) throw new Error('Pick a folder that is not inside the current models folder (or the other way round).');
+  const bytes = move && fs.existsSync(from) ? folderSize(from) : 0;
+  const free = await freeDisk(target);
+  if (free != null && bytes / GB > free - 1) throw new Error(`That drive has ${free.toFixed(1)} GB free, but the models need ${(bytes / GB).toFixed(1)} GB.`);
+  fs.mkdirSync(target, { recursive: true });
+  const probe = path.join(target, '.glazecode-write-test');
+  try { fs.writeFileSync(probe, 'ok'); fs.rmSync(probe); } catch { throw new Error(`Glazecode can't write to ${target}. Pick another folder.`); }
+
+  const before = (await status()).models.map((m) => m.id).sort();
+  progress('Stopping Ollama…', 0);
+  await stopOllama();
+  let copied = 0;
+  try {
+    if (bytes) {
+      // copy file by file so we can show progress; the old copy is removed only after everything arrived
+      const files = [];
+      const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+      walk(from);
+      for (const file of files) {
+        const dest = path.join(target, path.relative(from, file));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await fs.promises.copyFile(file, dest);
+        copied += fs.statSync(file).size;
+        progress(`Moving models… ${(copied / GB).toFixed(1)} of ${(bytes / GB).toFixed(1)} GB`, copied / bytes);
+      }
+      if (folderSize(target) < bytes) throw new Error('Not every model file arrived in the new folder, so nothing was changed.');
+    }
+    const quoted = target.replace(/'/g, "''");
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Environment]::SetEnvironmentVariable('OLLAMA_MODELS','${quoted}','User')`]);
+    if ((await modelsDir()).toLowerCase() !== target.toLowerCase()) throw new Error('Windows didn\'t save the new models folder.');
+  } catch (e) {
+    await start(); // back to how it was
+    throw e;
+  }
+  progress('Starting Ollama…', 1);
+  await start();
+  const after = (await status()).models.map((m) => m.id).sort();
+  const missing = move ? before.filter((m) => !after.includes(m)) : [];
+  if (bytes && !missing.length) fs.rmSync(from, { recursive: true, force: true });
+  return { moved: bytes, models: after.length, missing };
 }
 
 /** What this PC has: memory, processor, graphics, free disk (all in GB). */
@@ -109,7 +204,8 @@ async function detect() {
     gpus,
     gpu: usable ? { name: usable.name, vram: usable.vram } : null,
     gpuNote: usable ? '' : (gpus.find((g) => g.kind === 'unsupported' || g.kind === 'other') ? `${gpus.find((g) => g.kind === 'unsupported' || g.kind === 'other').name} can't be used by Ollama to speed up AI, so models run on the processor.` : 'No graphics card that can speed up AI, so models run on the processor.'),
-    disk: await freeDisk(os.homedir()),
+    disk: await freeDisk(await modelsDir()),
+    modelsDir: await modelsDir(),
   };
 }
 
@@ -198,9 +294,11 @@ async function start() {
   const exe = findExe();
   if (!exe) return false;
   const tray = path.join(path.dirname(exe), 'ollama app.exe');
+  // Ollama reads OLLAMA_MODELS when it starts; pass the saved folder in case it changed after Glazecode started
+  const env = { ...process.env, OLLAMA_MODELS: await modelsDir() };
   const child = fs.existsSync(tray)
-    ? spawn(tray, [], { detached: true, stdio: 'ignore', windowsHide: true })
-    : spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true });
+    ? spawn(tray, [], { detached: true, stdio: 'ignore', windowsHide: true, env })
+    : spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true, env });
   child.on('error', () => {});
   child.unref();
   return waitForServer(30000);
@@ -306,4 +404,4 @@ function connectSettings(model, plan) {
   };
 }
 
-module.exports = { CATALOG, CLOUD, sortModels, OLLAMA, INSTALLER_URL, gpuKind, detect, recommend, status, start, install, pull, tune, connectSettings };
+module.exports = { CATALOG, CLOUD, sortModels, OLLAMA, INSTALLER_URL, gpuKind, detect, recommend, status, start, install, pull, tune, connectSettings, modelsDir, drives, moveModels, DEFAULT_MODELS };

@@ -1,6 +1,7 @@
 // Glazecode's own settings page: the glazecode.* settings grouped and explained, with toggles and sliders.
 // Everything is written to the normal VS Code settings (settings.json), so nothing is hidden.
 const vscode = require('vscode');
+const path = require('path');
 const crypto = require('crypto');
 const providers = require('./providers');
 const chatgpt = require('./chatgpt');
@@ -82,6 +83,7 @@ function show(context, section) {
         if (pendingSection) { panel.webview.postMessage({ type: 'goto', id: pendingSection }); pendingSection = null; }
         return;
       case 'scan': return scan();
+      case 'modelsFolder': return pickModelsFolder();
       case 'localSetup': return localSetup(context, String(m.model || ''));
       case 'localCancel': if (setupAbort) setupAbort.abort(); return;
       case 'cloudConnect': return cloudConnect(context, String(m.id || ''));
@@ -164,7 +166,7 @@ async function pushState(context) {
     values,
     hasKey,
     chatgpt: { ...plan, busy: !!signInAbort, active: c.apiType === 'chatgpt' },
-    copilot: { ...cop, busy: !!copilotAbort, active: c.apiType === 'copilot', connected: connections.list(context.globalState).some((x) => x.baseUrl === copilot.ID) },
+    copilot: { ...cop, icon: require('./brandicons').github, busy: !!copilotAbort, active: c.apiType === 'copilot', connected: connections.list(context.globalState).some((x) => x.baseUrl === copilot.ID) },
     chats: chats.list(context.globalState).length,
     version: context.extension.packageJSON.version,
     support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),
@@ -200,6 +202,63 @@ async function scan() {
     post({ type: 'scan', hw, plan, ollama, current: providers.config() });
   } catch (e) {
     post({ type: 'scan', error: String(e.message || e) });
+  }
+}
+
+let moving = false;
+
+/** Let Ollama keep its models on another drive, moving the ones already downloaded. */
+async function pickModelsFolder() {
+  if (moving) return;
+  const [current, drives, ollama] = await Promise.all([localai.modelsDir(), localai.drives(), localai.status()]);
+  const here = path.parse(current).root.toUpperCase();
+  const items = drives.map((d) => ({
+    label: `$(database) ${d.root}`,
+    description: `${gb(d.free)} free of ${gb(d.size)}${d.root.toUpperCase() === here ? ' · models are here now' : ''}`,
+    target: path.join(d.root, 'Ollama', 'models'),
+  }));
+  items.push({ label: '$(folder-opened) Choose a folder…', pick: true });
+  if (current.toLowerCase() !== localai.DEFAULT_MODELS.toLowerCase()) items.push({ label: '$(discard) Back to the default folder', description: localai.DEFAULT_MODELS, target: localai.DEFAULT_MODELS });
+  const choice = await vscode.window.showQuickPick(items, { title: 'Where should Ollama keep its models?', placeHolder: `Now: ${current}` });
+  if (!choice) return;
+  let target = choice.target;
+  if (choice.pick) {
+    const uri = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: 'Keep models here', title: 'Folder for Ollama models' });
+    if (!uri || !uri[0]) return;
+    target = uri[0].fsPath;
+  }
+  if (path.resolve(target).toLowerCase() === path.resolve(current).toLowerCase()) return;
+  const have = ollama.models.length;
+  const size = ollama.models.reduce((n, m) => n + (m.size || 0), 0);
+  const buttons = have ? ['Move my models', 'Start empty there'] : ['Use this folder'];
+  const ok = await vscode.window.showInformationMessage(
+    have ? `Move your ${have} downloaded model${have === 1 ? '' : 's'} (${gb(size)}) to ${target}?` : `Keep Ollama's models in ${target}?`,
+    { modal: true, detail: `Ollama stops for a moment and starts again with the new folder. ${have ? 'Moving takes a few minutes for big models. The old copies are deleted only after every model works from the new folder.' : ''}`.trim() },
+    ...buttons,
+  );
+  if (!ok) return;
+  moving = true;
+  const say = (text, fraction) => post({ type: 'modelsMove', text, fraction });
+  try {
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Ollama models' }, (p) => {
+      let last = 0;
+      return localai.moveModels(target, { move: ok === 'Move my models' }, (text, fraction) => {
+        say(text, fraction);
+        const pct = Math.round(fraction * 100);
+        p.report({ message: text, increment: pct - last }); last = pct;
+      });
+    });
+    const done = r.missing && r.missing.length
+      ? `Models now live in ${target}, but Ollama doesn't list ${r.missing.join(', ')} there yet, so the old copies were kept.`
+      : `Ollama now keeps its models in ${target}.`;
+    say(done, 1);
+    vscode.window.showInformationMessage(done);
+  } catch (e) {
+    say(String(e.message || e), -1);
+    vscode.window.showErrorMessage(`Glazecode: ${e.message}`);
+  } finally {
+    moving = false;
+    scan();
   }
 }
 

@@ -359,6 +359,8 @@
     const list = plan.verdict === 'weak' && !showAll ? [] : plan.models;
     body.innerHTML = `
       <div class="hw">${chips.map(([k, v, tone, title]) => `<div class="chip ${tone}" title="${esc(title || '')}"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      <div class="where"><span>Models are stored in <code>${esc(hw.modelsDir || '')}</code></span><button class="link" data-models-folder ${busy ? 'disabled' : ''}>${plan.models.some((m) => m.rating === 'nodisk') ? 'Use another drive…' : 'Change…'}</button></div>
+      <div class="where-st" id="moveSt" hidden></div>
       <div class="verdict ${plan.verdict}"><i></i><div><b>${V[0]}</b><p>${V[1]}</p></div></div>
       ${ollama.running ? `<div class="su-msg">Ollama ${esc(ollama.version || '')} is already running on this PC${ollama.models.length ? ` · ${ollama.models.length} model${ollama.models.length === 1 ? '' : 's'} downloaded` : ''}.${onLocal ? ` Glazecode uses <code>${esc(current.chatModel)}</code>.` : ''}</div>` : ''}
       <div class="models">${list.map((m) => {
@@ -459,7 +461,7 @@
     const p = state.copilot || {};
     const st = copilotState;
     const busy = p.busy || st.busy;
-    const gh = { icon: (state.cloud || []).map((c) => c.id === 'github' && c.icon).find(Boolean) };
+    const gh = { icon: p.icon };
     let btns;
     if (busy) btns = '<button class="btn small" data-cop="cancel">Cancel</button>';
     else if (p.connected) btns = `<button class="btn small" data-cop="usage">See usage${extIcon}</button><button class="btn small${p.active ? '' : ' primary'}" data-cop="go">${p.active ? 'Change model' : 'Use it'}</button><button class="btn small" data-cop="off">Stop using</button>`;
@@ -521,6 +523,7 @@
     const t = e.target;
     const sp = t.closest('[data-support]');
     if (sp) { press(sp); send({ type: 'support', id: sp.dataset.support }); }
+    if (t.closest('[data-models-folder]')) { press(t.closest('[data-models-folder]')); send({ type: 'modelsFolder' }); }
     if (t.closest('[data-scan]')) { press(t.closest('[data-scan]')); scanning(); send({ type: 'scan' }); }
     const mb = t.closest('[data-model]');
     if (mb && !mb.disabled && !busy) { chosen = mb.dataset.model; document.querySelectorAll('.model').forEach((x) => x.classList.toggle('on', x === mb)); $('[data-setup]').textContent = goLabel(); }
@@ -670,6 +673,7 @@
     if (m.type === 'setupDone') setupDone(m);
     if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
     if (m.type === 'chatgpt') { planState = m.cancelled ? {} : m; renderPlan(); }
+    if (m.type === 'modelsMove') { const el = $('#moveSt'); if (el) { el.hidden = false; el.textContent = m.text; el.className = `where-st ${m.fraction < 0 ? 'bad' : m.fraction >= 1 ? 'ok' : 'busy'}`; } }
     if (m.type === 'copilot') { copilotState = m.cancelled ? {} : m; renderPlan(); }
     if (m.type === 'goto') { const s = document.getElementById('sec-' + m.id); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     if (m.type === 'state') { const firstAgents = !state.agents; state = m; paint(); renderPlan(); renderClouds(); renderSupport(); renderAgents(firstAgents); renderConnections(); renderTeam(); document.body.classList.add('ready'); }
