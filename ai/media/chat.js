@@ -27,6 +27,8 @@
     caret: '<svg viewBox="0 0 16 16"><path d="M5 6.5l3 3 3-3"/></svg>',
     check: '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>',
     plus: '<svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+    folder: '<svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3.2l1.3 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></svg>',
+    fresh: '<svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3.2l1.3 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1zM8 7.3v3.6M6.2 9.1h3.6"/></svg>',
   };
   const COMMANDS = [
     ['/compact', 'Summarize this chat so the model has room again', 'focus (optional)'],
@@ -71,7 +73,10 @@
         </div>
       </div>
       <div class="menu" id="menu" role="listbox" hidden></div>
-      <div class="sentto" id="sentto"></div>
+      <div class="under">
+        <button class="pill proj" id="projBtn" title="Project folder"><span class="ico">${ICON.folder}</span><span class="lbl">New project</span><span class="car">${ICON.caret}</span></button>
+        <div class="sentto" id="sentto"></div>
+      </div>
     </footer>`;
 
   let updateVersion = null;
@@ -386,13 +391,14 @@
   let modelGroups = null;
   let checking = false;
 
-  function closeMenu() { menuEl.hidden = true; menuKind = ''; $('#modeBtn').classList.remove('open'); $('#model').classList.remove('open'); }
+  function closeMenu() { menuEl.hidden = true; menuKind = ''; $('#modeBtn').classList.remove('open'); $('#model').classList.remove('open'); $('#projBtn').classList.remove('open'); }
   function openMenu(kind, html) {
     menuKind = kind;
     menuEl.innerHTML = html;
     menuEl.hidden = false;
     $('#modeBtn').classList.toggle('open', kind === 'mode');
     $('#model').classList.toggle('open', kind === 'model');
+    $('#projBtn').classList.toggle('open', kind === 'proj');
     const cur = $('.it.cur', menuEl) || $('.it', menuEl);
     if (cur) setActive(cur);
   }
@@ -420,6 +426,7 @@
   function pick(el) {
     const d = el.dataset;
     if (d.mode) { send({ type: 'setMode', id: d.mode }); closeMenu(); }
+    else if (d.proj) { send({ type: 'openProject', root: d.proj }); closeMenu(); }
     else if (d.model) { send({ type: 'useModel', baseUrl: d.server, model: d.model }); closeMenu(); }
     else if (d.act) { send({ type: d.act }); closeMenu(); }
     else if (d.cmd) {
@@ -449,6 +456,24 @@
     }
     html += `<div class="sep"></div>` + item('data-act="manageAgents"', ICON.plus, modes.agents.length ? 'Create or edit agents…' : 'Create your own agent…', 'Give it a name, instructions and a model');
     openMenu('mode', html);
+  }
+
+  let project = { current: null, recent: [] };
+  function showProjects() {
+    const cur = project.current;
+    let html = '<div class="mh">Project</div>'
+      + (cur ? item(`data-proj="${esc(cur.path)}"`, ICON.folder, cur.name, shortPath(cur.path), true) : '')
+      + item('data-act="scratch"', ICON.fresh, 'Start from scratch', 'A new, empty folder for what you ask next', !cur)
+      + item('data-act="pickFolder"', ICON.folder, 'Open a folder…', 'Work on a project that is already on this PC');
+    if (project.recent.length) html += '<div class="mh">Recent projects</div>' + project.recent.map((p) => item(`data-proj="${esc(p.path)}"`, ICON.folder, p.name, shortPath(p.path))).join('');
+    openMenu('proj', html);
+  }
+  function paintProject() {
+    const btn = $('#projBtn');
+    const cur = project.current;
+    $('.lbl', btn).textContent = cur ? cur.name : 'New project';
+    btn.title = cur ? `Project: ${cur.path}` : 'Your next request starts a new project folder';
+    btn.classList.toggle('fresh', !cur);
   }
 
   function showModels() {
@@ -483,6 +508,7 @@
   }
 
   $('#modeBtn').onclick = () => (menuKind === 'mode' ? closeMenu() : showModes());
+  $('#projBtn').onclick = () => { if (menuKind === 'proj') closeMenu(); else { showProjects(); send({ type: 'projects' }); } };
   $('#model').onclick = () => { if (!modelName) { send({ type: 'configure' }); return; } if (menuKind === 'model') closeMenu(); else showModels(); };
 
   function paintMode() {
@@ -579,8 +605,14 @@
         current = null; setBusy(false); toBottom();
         break;
       case 'project': {
-        const a = current || answers.get(m.runId);
-        if (a) $('.content', a.el).before(h('div', 'proj', `new project · <span>${esc(shortPath(m.root))}</span>`));
+        if (m.root) {
+          const a = current || answers.get(m.runId);
+          if (a) $('.content', a.el).before(h('div', 'proj', `new project · <span>${esc(shortPath(m.root))}</span>`));
+          break;
+        }
+        project = { current: m.current || null, recent: m.recent || [] };
+        paintProject();
+        if (menuKind === 'proj') showProjects();
         break;
       }
       case 'fileStart':

@@ -67,4 +67,34 @@ function explain(errs, root) {
   }).join('\n');
 }
 
-module.exports = { hint, snippet, explain };
+/** A short, fixed id for the kind of error; counted when "Help improve Glazecode" is on. The text never leaves the PC. */
+const KINDS = [
+  ['missing-file', /Failed to resolve import ["']\./],
+  ['missing-package', /Failed to resolve import/],
+  ['export-mismatch', /does not provide an export named|Element type is invalid/],
+  ['undefined-hook', /\buse[A-Z]\w* is not defined/],
+  ['undefined-react', /\bReact is not defined/],
+  ['undefined-component', /\b[A-Z][a-zA-Z0-9]+ is not defined/],
+  ['undefined-name', /is not defined/],
+  ['adjacent-jsx', /Adjacent JSX elements/],
+  ['object-child', /Objects are not valid as a React child/],
+  ['null-read', /Cannot read propert/],
+  ['not-a-function', /is not a function/],
+  ['raw-jsx', /Unexpected token '?<'?/],
+  ['unclosed-tag', /Unterminated JSX|corresponding JSX closing tag|has no corresponding closing tag/i],
+  ['syntax', /Unexpected token|Unexpected end of|Missing semicolon|Unterminated string|SyntaxError/i],
+  ['npm-install', /npm install failed/],
+  ['blank-page', /blank|nothing (is )?(shown|visible|rendered)|empty page/i],
+  ['greeting-headline', /is a greeting or slogan/],
+  ['greeting-heading', /is a greeting\. Replace/],
+  ['repeated-heading', /is the same as in|repeats the headline/],
+  ['form-does-nothing', /the form does nothing/],
+  ['placeholder-text', /lorem ipsum/i],
+];
+function kind(err) {
+  const e = String(err || '');
+  const k = KINDS.find(([, re]) => re.test(e));
+  return k ? k[0] : 'other';
+}
+
+module.exports = { hint, snippet, explain, kind };

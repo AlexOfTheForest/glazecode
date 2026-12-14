@@ -243,6 +243,11 @@
         "command": "glazecode.findExtensions",
         "title": "Find Glazecode extensions",
         "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.showSharedCounts",
+        "title": "Show What \"Help Improve Glazecode\" Sends",
+        "category": "Glazecode"
       }
     ],
     "menus": {
@@ -595,6 +600,11 @@
               "default": true
             }
           }
+        },
+        "glazecode.shareCounts": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Help improve Glazecode: once a day, send anonymous counts of which automatic repairs and checks ran (for example \"the header menu repair ran 3 times\"), so the most common mistakes get fixed first. Never your code, prompts, file or folder names, model names or any id. Off by default. [Show what is sent](command:glazecode.showSharedCounts) · [Privacy](https://github.com/AlexOfTheForest/glazecode/blob/main/PRIVACY.md)"
         }
       }
     },

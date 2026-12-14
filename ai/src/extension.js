@@ -20,6 +20,8 @@ const { ChatViewProvider } = require('./chat');
 const connections = require('./connections');
 const extensions = require('./extensions');
 const extapi = require('./extapi');
+const stats = require('./stats');
+const website = require('./website');
 const { AutocompleteProvider } = require('./autocomplete');
 
 function activate(context) {
@@ -31,6 +33,8 @@ function activate(context) {
   preview.register(context);
   agent.register(context);
   devserver.register(context);
+  stats.init(context);
+  website.onRepair((hits) => { for (const h of hits) stats.count(`repair.${h}`); });
   save.register(context);
 
   project.register(context);

@@ -592,6 +592,91 @@ const server = http.createServer((req, res) => {
         /import \{ useState \} from 'react'/.test(app) && /import \{ Dog, Phone \} from 'lucide-react'/.test(hero) && /export default Hero;/.test(hero) && /export \{ Header \};/.test(header) && A.fixProject(p).length === 0 && ch1.length === 4
           ? ok('autofix: hooks, icons and default/named export mismatches are fixed without the AI, once') : bad(`autofix: ${JSON.stringify(ch1)}`);
       }
+      {
+        const W = require(path.join(ai, 'src', 'website.js'));
+        const kinds = ['i want dog shop', 'webstránka pre zverimex', 'a café in Graz', 'plumber in Bratislava', 'a local dog shop with dog food and toys', 'bakery shop in Vienna'].map((g) => W.steps(W.parseBrief('Name: X\nBusiness: ' + g + '\nSections: services, about, reviews, faq', { goal: g })).map((x) => x.title)[2]);
+        kinds.join('|') === 'Products|Products|Menu|Services|Products|Menu' ? ok('website: a shop shows its products, a café its menu, a plumber his services') : bad(`website kinds: ${kinds}`);
+        const hero = W.repairJsx('src/components/Hero.jsx', '<section className="bg-primary text-on-primary"><p>Call <a href="tel:1" className="text-primary">1</a> <a className="bg-bg text-primary">Go</a></p></section>');
+        /href="tel:1" className="text-on-primary"/.test(hero) && /bg-bg text-(primary|ink)"/.test(hero) ? ok('website: a link in the colour of its own block becomes readable') : bad(`block link: ${hero}`);
+        const form = W.repairJsx('src/components/Contact.jsx', "import React from 'react';\nconst Contact = () => {\n  return (<form onSubmit={(e) => { e.preventDefault(); alert('Thanks'); }}><button>Send</button><p role=\"status\">Thanks!</p></form>);\n};\nexport default Contact;");
+        /\{sent && <p role="status">/.test(form) && /setSent\(true\)/.test(form) && !/alert\(/.test(form) && /useState\(false\)/.test(form) && /import React, \{ useState \} from 'react'/.test(form)
+          ? ok('website: the thank-you message waits until the form is sent') : bad(`status: ${form}`);
+        const foot = W.repairJsx('src/components/Footer.jsx', "import { Menu, X, Phone } from 'lucide-react';\nexport default function Footer() { return <footer><div className=\"flex items-center\"><h3>Name</h3><p>Phone: line</p></div></footer>; }");
+        /flex flex-col items-center/.test(foot) && !/lucide-react/.test(foot) ? ok('website: name and tagline stack, unused icon imports go') : bad(`footer: ${foot}`);
+        const faq = W.repairJsx('src/components/Faq.jsx', "import { Check } from 'lucide-react';\nexport default function Faq() { return <section id=\"faq\"><details><summary>Q <Check size={20} /></summary>A</details></section>; }");
+        /<ChevronDown size/.test(faq) && /import \{ ChevronDown \} from 'lucide-react'/.test(faq) ? ok('website: questions open with a chevron, not a tick') : bad(`faq: ${faq}`);
+        {
+          const sec = '<section id="prices" className="bg-surface text-ink max-w-6xl mx-auto px-6 py-24"><h2>Products</h2></section>';
+          const kept = W.repairJsx('src/components/Prices.jsx', sec, null, { prices: 'bg' });
+          /<section id="prices" className="bg-bg text-ink py-24"><div className="max-w-6xl mx-auto px-6"><h2>/.test(kept) && W.repairJsx('src/components/Prices.jsx', sec) === W.repairJsx('src/components/Prices.jsx', sec, null, null)
+            && /bg-surface/.test(W.repairJsx('src/components/Prices.jsx', sec))
+            ? ok('website: a section keeps its planned background and fills the page width') : bad(`tone: ${kept}`);
+          const b = W.parseBrief('Name: X\nBusiness: dog shop\nSections: services, about, faq', { goal: 'i want dog shop' });
+          const list = W.steps(b);
+          /#prices "Products"/.test(W.stepPrompt('i want dog shop', b, list, 0)) ? ok('website: the menu bar names sections as the page does (Products, not Prices)') : bad('header link labels');
+        }
+        W.lintHeadings('src/components/About.jsx', '<h2>Find Your Perfect Pup Pal</h2>', { 'src/components/Hero.jsx': '<h1 className="a">Find Your Perfect Pup Pal</h1>' }).length === 1 ? ok('website: a section heading that repeats the headline is flagged') : bad('lint h1 repeat');
+        W.lint('src/components/About.jsx', '<h2 className="x">Welcome to Fuzzy Paws</h2>').length === 1 ? ok('website: a greeting as a section heading is flagged') : bad('lint h2 greeting');
+      }
+      {
+        const host = fs.readFileSync(path.join(ai, 'src', 'chat.js'), 'utf8');
+        const view = fs.readFileSync(path.join(ai, 'media', 'chat.js'), 'utf8');
+        const handles = ['projects', 'pickFolder', 'openProject', 'scratch'].every((m) => host.includes(`case '${m}':`));
+        const sends = ['scratch', 'pickFolder'].every((a) => view.includes(`data-act="${a}"`)) && /type: 'openProject', root: d\.proj/.test(view) && /id="projBtn"/.test(view);
+        const fresh = /context\.globalState\.get\(FRESH_KEY\)/.test(host) && /update\(FRESH_KEY, true\)[\s\S]*?vscode\.openFolder/.test(host) && /update\(FRESH_KEY, true\)[\s\S]*?closeFolder/.test(host);
+        handles && sends && fresh ? ok('chat: project picker opens a folder, a recent project or starts from scratch, each with a new chat') : bad(`project picker: ${handles} ${sends} ${fresh}`);
+      }
+      {
+        // Help improve Glazecode: nothing while off, only known names, gone when turned off, and the server takes nothing else
+        const app = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-stats-'));
+        fs.writeFileSync(path.join(app, 'product.json'), JSON.stringify({ glazecodeVersion: '0.4.2', glazecodeStats: 'https://stats.example.test/v1/counts' }));
+        let onCfg = null;
+        const keep = { env: vscodeStub.env, commands: vscodeStub.commands, on: vscodeStub.workspace.onDidChangeConfiguration };
+        vscodeStub.env = { appRoot: app };
+        vscodeStub.commands = { registerCommand: () => ({ dispose() {} }) };
+        vscodeStub.workspace.onDidChangeConfiguration = (fn) => { onCfg = fn; return { dispose() {} }; };
+        const S = require(path.join(ai, 'src', 'stats.js'));
+        const mem = new Map();
+        S.init({ globalState: { get: (x) => mem.get(x), update: async (x, v) => { mem.set(x, v); } }, subscriptions: [] });
+        S.count('repair.header-menu');
+        const whileOff = mem.get('glazecode.stats.pending');
+        settings.shareCounts = true;
+        S.count('repair.header-menu'); S.count('repair.header-menu'); S.count('error.undefined-component');
+        S.count('C:\\Users\\me\\secret'); S.count('repair.Header Menu'); S.count('my-dog-shop'); S.count('repair.a.b.c.d');
+        const today = Object.values(mem.get('glazecode.stats.pending') || {})[0] || {};
+        const counted = JSON.stringify(today) === '{"repair.header-menu":2,"error.undefined-component":1}';
+        const report = S.report('2026-12-14', today);
+        const sizes = ['glazecode-qwen2.5-coder-7b:8k', 'qwen2.5-coder:14b', 'llama3.2:3b', 'my-private-model'].map(S.sizeOf).join();
+        settings.shareCounts = false;
+        onCfg({ affectsConfiguration: (x) => x === 'glazecode.shareCounts' });
+        const gone = mem.get('glazecode.stats.pending') === undefined;
+        delete settings.shareCounts;
+        let asked = 0;
+        const keepMsg = vscodeStub.window.showInformationMessage;
+        vscodeStub.window.showInformationMessage = async () => { asked++; return undefined; }; // closed without answering
+        await S.maybeAsk(); await S.maybeAsk();
+        vscodeStub.window.showInformationMessage = keepMsg;
+        if (keepMsg === undefined) delete vscodeStub.window.showInformationMessage;
+        asked === 1 && !S.enabled() && /setTimeout\(\(\) => maybeAsk\(\)/.test(fs.readFileSync(path.join(ai, 'src', 'stats.js'), 'utf8'))
+          ? ok('stats: asked once at first start; closing the question leaves it off') : bad(`stats ask: ${asked}`);
+        const put = (o, key, v) => { if (v === undefined) delete o[key]; else o[key] = v; };
+        put(vscodeStub, 'env', keep.env); put(vscodeStub, 'commands', keep.commands); put(vscodeStub.workspace, 'onDidChangeConfiguration', keep.on);
+        !whileOff && counted && gone && Object.keys(report).join() === 'v,version,day,counts' && report.version === '0.4.2' && sizes === '7-9b,13-16b,up-to-4b,unknown'
+          ? ok('stats: counts only while switched on, only known names, deleted when switched off') : bad(`stats: ${!whileOff} ${counted} ${gone} ${sizes} ${JSON.stringify(today)}`);
+        const H2 = require(path.join(ai, 'src', 'hints.js'));
+        ['Failed to resolve import "./x" from "src/App.jsx"', 'Phone is not defined', "Unexpected token '<'", 'src/App.jsx: the heading "Welcome" is a greeting. Replace it'].map(H2.kind).join() === 'missing-file,undefined-component,raw-jsx,greeting-heading'
+          ? ok('stats: errors are counted by kind, never by their text') : bad('error kinds');
+        const mjs = path.join(app, 'worker.mjs');
+        fs.copyFileSync(path.join(__dirname, '..', 'server', 'stats', 'worker.js'), mjs);
+        const W = await import(require('url').pathToFileURL(mjs).href);
+        const day = new Date().toISOString().slice(0, 10);
+        const good = { v: 1, version: '0.4.2', day, counts: { 'repair.header-menu': 2 } };
+        const refused = [
+          { ...good, counts: { 'C:\\Users\\me': 1 } }, { ...good, counts: { 'repair.x': 1.5 } }, { ...good, version: 'abc' },
+          { ...good, day: '2020-01-01' }, { ...good, counts: {} }, { ...good, v: 2 }, { ...good, counts: { 'repair.x': 1 }, extra: 1 } && { ...good, counts: [] },
+        ].every((r) => W.check(r));
+        W.check(good) === '' && refused ? ok('stats server: takes the counts Glazecode sends, refuses anything else') : bad('stats server check');
+      }
       const H = require(path.join(ai, 'src', 'hints.js'));
       /does not exist/.test(H.hint('Failed to resolve import "./components/Menu" from "src/App.jsx"'))
         && /not installed/.test(H.hint('Failed to resolve import "axios" from "src/App.jsx"'))

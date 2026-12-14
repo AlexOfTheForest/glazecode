@@ -46,6 +46,7 @@ Object.assign(product, {
   enableTelemetry: false,
   glazecodeVersion: process.argv[3] || brand.version,
   glazecodeRepo: brand.githubRepo,
+  glazecodeStats: brand.statsUrl || '',
   // "Support Glazecode" links (brand.json → support). Empty = the button stays hidden.
   glazecodeSupport: {
     kofi: /^[A-Za-z0-9_]{1,40}$/.test((brand.support || {}).kofi || '') ? brand.support.kofi : '',

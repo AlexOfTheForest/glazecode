@@ -133,6 +133,11 @@ textarea::placeholder { color: #5c5750; }
 .pill .car svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; display: block; transition: transform .15s; }
 .pill.open .car svg { transform: rotate(180deg); }
 .pill.model { font: 11px var(--mono); }
+.under { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; min-width: 0; }
+.under .sentto { margin-top: 0; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill.proj { max-width: 60%; margin-left: -5px; }
+.pill.proj .ico { color: var(--muted); }
+.pill.proj.fresh .ico { color: var(--accent); }
 .pill.model .dot { width: 6px; height: 6px; border-radius: 50%; background: #a9c47f; flex: none; }
 .pill.model.off .dot { background: var(--accent); }
 .pill.model.off .name { color: var(--accent); }

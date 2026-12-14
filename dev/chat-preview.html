@@ -17,6 +17,10 @@ const groupsMock = [{ baseUrl: 'http://127.0.0.1:11434/v1', name: 'This PC (Olla
 window.__mockHost = (m) => {
   if (m.type === 'update') __emit({ type: 'update', version: '0.4.0', current: '0.3.0', busy: true });
   if (m.type === 'updateLater') __emit({ type: 'update', version: null });
+  const recentMock = [{ name: 'bakery-ko-ice-48', path: 'C:\\Users\\you\\Documents\\Glazecode Projects\\bakery-ko-ice-48' }, { name: 'portfolio', path: 'D:\\code\\portfolio' }];
+  if (m.type === 'ready' || m.type === 'projects') __emit({ type: 'project', current: window.projMock === undefined ? { name: 'i-want-dog-shop', path: 'C:\\Users\\you\\Documents\\Glazecode Projects\\i-want-dog-shop', open: true } : window.projMock, recent: recentMock });
+  if (m.type === 'scratch') { window.projMock = null; __emit({ type: 'cleared' }); __emit({ type: 'project', current: null, recent: recentMock }); }
+  if (m.type === 'openProject') { const p = recentMock.find((x) => x.path === m.root); if (p) { window.projMock = p; __emit({ type: 'project', current: p, recent: recentMock.filter((x) => x !== p) }); } }
   if (m.type === 'setMode') { mode = m.id; __emit({ type: 'modes', mode, agents: agentsMock }); }
   if (m.type === 'models') { __emit({ type: 'models', groups: groupsMock }); setTimeout(() => __emit({ type: 'models', groups: groupsMock, final: true }), 900); }
   if (m.type === 'useModel') { groupsMock.forEach((g) => (g.current = g.baseUrl === m.baseUrl ? m.model : '')); __emit({ type: 'model', model: m.model, host: new URL(m.baseUrl).host }); }

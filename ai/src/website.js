@@ -65,7 +65,7 @@ const SECTIONS = {
   about: {
     title: 'About',
     variants: [
-      'Split: on one side 2 short paragraphs about the business, how it works and what makes it different; on the other a block of plain facts (for example since when, languages spoken, parking, accessibility). Facts that you made up are marked as examples.',
+      'Split: on one side 2 short paragraphs about the business: who runs it, since when and what makes it different; on the other a short list of plain facts (no cards, no icons) (for example since when, languages spoken, parking, accessibility). Facts that you made up are marked as examples.',
       'A large statement sentence in the heading font, then 2-3 short paragraphs in two columns below it, and a simple signature line with the owner\'s name and role (marked as an example).',
     ],
   },
@@ -115,11 +115,21 @@ const KINDS = [
   ['food', /bak|bäck|brot|bread|pek[aá]r|caf[eé]|kaffee|coffee|kaviar|restaur|bistro|pizz|bar\b|konditor|cukr[aá]r|cake|kuchen|food|jedl/i, ['prices', 'about', 'reviews']],
   ['health', /clinic|klinik|doctor|arzt|ärzt|lekár|lékař|ambulan|dental|zub|praxis|physio|therap|medic|health|gesund|zdrav/i, ['services', 'team', 'prices', 'faq']],
   ['work', /photo|fot|design|artist|künstler|portfolio|architect|archit|studio|wedding|hochzeit|svadb/i, ['projects', 'about', 'reviews']],
+  ['shop', /\b(e-?shop|shop|store|obchod\w*|predaj\w*|laden|geschäft|sklep\w*|boutique|zoo\w*|zverimex\w*|pet ?shop|tierhandlung|tierladen)\b/i, ['prices', 'about', 'reviews', 'faq']],
   ['trade', /plumb|install|electric|elektr|renov|repair|repar|clean|reinig|uprat|garden|garten|záhrad|roof|dach|stav|bau|maler|paint|auto|car\b|servis|werkstatt/i, ['services', 'projects', 'reviews', 'faq']],
 ];
-const KIND_ICONS = { food: ['Croissant', 'Coffee', 'Utensils', 'Clock', 'MapPin', 'Phone'], health: ['Stethoscope', 'HeartPulse', 'CalendarCheck', 'Clock', 'MapPin', 'Phone'], work: ['Camera', 'Palette', 'Sparkles', 'Mail', 'MapPin', 'Phone'], trade: ['Wrench', 'Hammer', 'ShieldCheck', 'Clock', 'MapPin', 'Phone'], other: ['Star', 'Check', 'Clock', 'MapPin', 'Phone', 'Mail'] };
-const KIND_ACTION = { food: 'come by, or order ahead for the next day', health: 'book an appointment', work: 'ask for an offer or a date', trade: 'ask for a quote', other: 'get in touch' };
-const kindOf = (text) => (KINDS.find(([, re]) => re.test(text)) || ['other', null, ['services', 'about', 'reviews', 'faq']]);
+const KIND_ICONS = { food: ['Croissant', 'Coffee', 'Utensils', 'Clock', 'MapPin', 'Phone'], health: ['Stethoscope', 'HeartPulse', 'CalendarCheck', 'Clock', 'MapPin', 'Phone'], work: ['Camera', 'Palette', 'Sparkles', 'Mail', 'MapPin', 'Phone'], trade: ['Wrench', 'Hammer', 'ShieldCheck', 'Clock', 'MapPin', 'Phone'], shop: ['ShoppingBag', 'Gift', 'Truck', 'Clock', 'MapPin', 'Phone'], other: ['Star', 'Check', 'Clock', 'MapPin', 'Phone', 'Mail'] };
+const KIND_ACTION = { food: 'come by, or order ahead for the next day', health: 'book an appointment', work: 'ask for an offer or a date', trade: 'ask for a quote', shop: 'come by the shop, or ask whether something is in stock', other: 'get in touch' };
+const kindIcons = (kind, text) => (/\b(dogs?|pes|psí\w*|psov|psa|hund\w*|pies|psy|cats?|mač\w*|katz\w*|koty?|pets?|zoo\w*|haustier\w*|tierhand\w*)\b/i.test(text) ? ['PawPrint', 'Bone', ...KIND_ICONS[kind || 'other'].slice(0, 4)] : KIND_ICONS[kind || 'other']);
+const kindOf = (text) => {
+  let best = null;
+  for (const k of KINDS) {
+    const m = k[1].exec(text);
+    if (m && (!best || m.index < best.at)) best = { k, at: m.index };
+  }
+  return best ? best.k : ['other', null, ['services', 'about', 'reviews', 'faq']];
+};
+const PRODUCTS = 'What the shop sells: the products grouped under 2 or 3 small headings that fit this shop, each with its name, a one-line description and its example price aligned to the right, plus a short note (for example delivery, ordering or returns). No cards, no "Most popular" badges, no cart or checkout.';
 const MENU = 'A menu: the products grouped under 2 or 3 small headings (for example bread, pastries, drinks), each with a one-line description and its price aligned to the right, plus a short note (ordering ahead, allergens). No cards, no "Most popular" badges.';
 
 const pick = (list, n, rnd) => { const a = [...list]; const out = []; while (out.length < n && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]); return out; };
@@ -188,6 +198,11 @@ function parseBrief(text, suggested, rnd = Math.random) {
   // a small model often just repeats the offered list in order: then take the parts that fit this business
   const [kind, , fit] = kindOf(`${line(clean, 'name')} ${line(clean, 'business')} ${(suggested && suggested.goal) || ''}`);
   if (sections.length >= 3 && sections.every((k, i) => k === MIDDLE[i])) sections.splice(0, sections.length, ...fit);
+  // a shop shows what it sells and a café its menu: a price list instead of a services grid
+  if ((kind === 'shop' || kind === 'food') && !sections.includes('prices')) {
+    const at = sections.indexOf('services');
+    if (at >= 0) sections[at] = 'prices'; else sections.unshift('prices');
+  }
   // every site says what it offers: services, a price list (a menu for a café) or examples of work
   if (!sections.some((k) => ['services', 'prices', 'projects'].includes(k))) sections.unshift('services');
   if (sections.length < 3) for (const k of ['about', 'faq']) if (!sections.includes(k) && sections.length < 3) sections.push(k);
@@ -205,7 +220,8 @@ function steps(brief, rnd = Math.random) {
   const out = [{ kind: 'setup', title: 'Header, colours and fonts for the whole site' }];
   for (const k of ['hero', ...brief.sections, 'contact']) {
     const menu = k === 'prices' && brief.kind === 'food';
-    out.push({ kind: k, title: menu ? 'Menu' : SECTIONS[k].title, variant: menu ? MENU : one(SECTIONS[k].variants, rnd) });
+    const shop = k === 'prices' && brief.kind === 'shop';
+    out.push({ kind: k, title: menu ? 'Menu' : shop ? 'Products' : SECTIONS[k].title, variant: menu ? MENU : shop ? PRODUCTS : one(SECTIONS[k].variants, rnd) });
   }
   rhythm(out.slice(1), rnd);
   return out;
@@ -215,6 +231,12 @@ function steps(brief, rnd = Math.random) {
  * Which background each section sits on. A page in one colour from top to bottom looks flat, so neighbours
  * always differ and one part is a bold block in the primary colour. Which one is random per site.
  */
+/** Section id → its planned background, for repairJsx. */
+function tones(list) {
+  const out = {};
+  for (const s of list) if (s.tone) out[s.kind === 'hero' ? 'top' : s.kind] = s.tone;
+  return out;
+}
 function rhythm(parts, rnd = Math.random) {
   const panelHero = /panel in the primary colour/.test(parts[0].variant || '');
   const boldHero = !panelHero && rnd() < 0.6;
@@ -370,6 +392,10 @@ function lint(rel, code) {
     if (FILLER.test(h)) out.push(`${rel}: the headline "${h}" is a greeting or slogan. Replace only the headline (and the line under it if it is a slogan too) with words that say what this business does for people.`);
   }
   if (/<form\b/.test(code) && /\.jsx$|\.tsx$/i.test(rel) && !/onSubmit=/.test(code)) out.push(`${rel}: the form does nothing when sent (the page reloads and the text is lost). Add onSubmit that calls e.preventDefault() and shows a thank-you message in place of the form (useState).`);
+  for (const m of code.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/g)) {
+    const h = text(m[1]);
+    if (/^(welcome|vitajte|willkommen|witamy|vítejte)\b/i.test(h)) out.push(`${rel}: the heading "${h}" is a greeting. Replace it with a few words that say what this section is about.`);
+  }
   if (/lorem ipsum/i.test(code)) out.push(`${rel}: placeholder text (lorem ipsum). Write real text for this business.`);
   return out;
 }
@@ -392,7 +418,7 @@ function pickHeadline(text) {
 function stepPrompt(goal, brief, list, i, { vite = true, year = new Date().getFullYear() } = {}) {
   const s = list[i];
   const plan = list.map((x, k) => `${k + 1}. ${x.title}${k < i ? '  (done)' : k === i ? '  <- now' : ''}`).join('\n');
-  const links = [...brief.sections.map((k) => `#${k}`), '#contact'].join(', ');
+  const links = [...list.filter((x) => brief.sections.includes(x.kind)).map((x) => `#${x.kind} "${x.title === 'Questions and answers' ? 'FAQ' : x.title}"`), '#contact'].join(', ');
   let what, files;
   if (s.kind === 'setup') {
     what = `The header of the site: ${brief.name ? `the name "${brief.name}"` : 'the business name (never the headline)'} in font-head with a small lucide icon that fits the business, links to the sections (${links}), and one primary button for the main action. It stays at the top when scrolling (sticky top-0 z-50, bg-bg with a border-line bottom border). One row, left to right:
@@ -413,7 +439,7 @@ When the menu is open, a panel under the bar shows the same links stacked (absol
       : `Files: the COMPLETE updated index.html with the new <section id="${id}"> added after the parts already there. Keep everything that already works, including <head>.`;
   }
   // icons that fit this business first: small models copy the example
-  const ic = KIND_ICONS[brief.kind] || KIND_ICONS.other;
+  const ic = kindIcons(brief.kind, `${brief.business || ''} ${goal}`);
   const icons = vite
     ? `src/App.jsx only exports the page: export default function App() { … }. src/main.jsx already renders it, so never call createRoot in App.jsx. No other packages than react and lucide-react (no router).
 Icons: import { ${ic[0]}, ${ic[1]} } from 'lucide-react'; then <${ic[0]} size={22} strokeWidth={1.75} aria-hidden="true" />.`
@@ -431,9 +457,9 @@ ${what}
 ${files}
 ${THEME_HELP}
 ${s.kind === 'setup' ? HEADER_SCALE : SCALE}
-${icons} Only these icons exist: ${(vite ? [...ic, ...ICONS.filter((n) => !ic.includes(n))] : [...ic, ...ICONS.filter((n) => !ic.includes(n))].map(kebab)).join(', ')}. Pick ones that fit a ${brief.kind === 'other' ? 'business like this' : { food: 'bakery or café', health: 'medical practice', work: 'creative studio', trade: 'craft business' }[brief.kind] || 'business like this'}.
+${icons} Only these icons exist: ${(vite ? [...ic, ...ICONS.filter((n) => !ic.includes(n))] : [...ic, ...ICONS.filter((n) => !ic.includes(n))].map(kebab)).join(', ')}. Pick ones that fit a ${brief.kind === 'other' ? 'business like this' : { food: 'bakery or café', health: 'medical practice', work: 'creative studio', trade: 'craft business', shop: 'shop' }[brief.kind] || 'business like this'}.
 The main action of this site: ${KIND_ACTION[brief.kind] || KIND_ACTION.other}.
-Write real, specific text for this business, all of it in ${language(goal)}, with prices in the local currency. No emojis as icons. Cards only for repeated items (products, people, quotes), never a card inside a card, and no boxes, badges or cards in the hero. Form fields have their label above them and the right type and autocomplete (email, tel, name); the form handles onSubmit with e.preventDefault() and then shows a thank-you message (role="status") instead of the form; the submit button names what happens. Phone numbers are tel: links, emails mailto: links, and every button leads somewhere (the main action goes to #contact). Reply with one short sentence, then the COMPLETE content of every file, each in a code block labelled with its path.${i === list.length - 1 ? ' This is the last step: make sure the whole page works on phones too.' : ''}`;
+Write real, specific text for this business, all of it in ${language(goal)}, with prices in the local currency. No heading is a greeting ("Welcome to …"). Each section says something the others don't: About is the story and the people, not another list of services. Don't promise things the brief doesn't say (24/7 support, emergency service, free delivery). No emojis as icons. Cards only for repeated items (products, people, quotes), never a card inside a card, and no boxes, badges or cards in the hero. Form fields have their label above them and the right type and autocomplete (email, tel, name); the form handles onSubmit with e.preventDefault() and then shows a thank-you message (role="status") instead of the form; the submit button names what happens. Phone numbers are tel: links, emails mailto: links, and every button leads somewhere (the main action goes to #contact). Reply with one short sentence, then the COMPLETE content of every file, each in a code block labelled with its path.${i === list.length - 1 ? ' This is the last step: make sure the whole page works on phones too.' : ''}`;
 }
 
 function fontsUrl(brief) {
@@ -533,13 +559,37 @@ function lintHeadings(rel, code, others) {
   const h2 = (c) => ((c.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/) || [])[1] || '').replace(/<[^>]+>|\{[^}]*\}/g, '').trim();
   const mine = h2(code);
   if (!mine) return [];
+  const h1 = Object.values(others).map((c) => ((c.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || '').replace(/<[^>]+>|\{[^}]*\}/g, '').trim()).find(Boolean);
+  if (h1 && h1.toLowerCase() === mine.toLowerCase()) return [`${rel}: its heading "${mine}" repeats the headline at the top of the page. Write a heading that says what this section is about.`];
   const same = Object.entries(others).find(([r, c]) => r.toLowerCase() !== rel.toLowerCase() && h2(c) === mine);
   return same ? [`${rel}: its heading "${mine}" is the same as in ${same[0]}. Write a heading that says what this section is about.`] : [];
 }
 
-function repairJsx(rel, code, exists = null) {
+/** Repairs a file a small model wrote. Each rule that changed something is reported to onRepair listeners by name. */
+const repairListeners = [];
+function onRepair(fn) { repairListeners.push(fn); }
+function repairJsx(rel, code, exists = null, tones = null) {
+  const hits = [];
+  let last = code;
+  let name = 'section-background';
+  const cp = (next, value) => { if (value !== last) hits.push(name); last = value; name = next; };
+  const out = repairRules(rel, code, exists, tones, cp);
+  cp('', out);
+  if (hits.length) for (const fn of repairListeners) { try { fn(hits); } catch { /* a listener never breaks a repair */ } }
+  return out;
+}
+function repairRules(rel, code, exists, tones, cp) {
   if (!/\.[jt]sx$/i.test(rel)) return code;
   let out = code;
+  if (tones) out = out.replace(/<section\b[^>]*>/g, (tag) => {
+    const id = (tag.match(/\bid="([^"]+)"/) || [])[1];
+    const tone = id && (tones[id] || (id === 'hero' && tones.top));
+    const cls = (tag.match(/className="([^"]*)"/) || [])[1];
+    if (!tone || cls == null || new RegExp(`(^|\\s)bg-${tone}(\\s|$)`).test(cls)) return tag;
+    const rest = cls.replace(/(^|\s)(bg-(bg|surface|primary|accent|ink)|text-(ink|bg|on-primary|on-accent))(?=\s|$)/g, '').replace(/\s+/g, ' ').trim();
+    return tag.replace(cls, `${tone === 'primary' ? 'bg-primary text-on-primary' : `bg-${tone} text-ink`} ${rest}`.trim());
+  });
+  cp('section-import', out);
   // a section imported before the step that writes it: leave it out until it exists
   if (exists) {
     const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')).split('/') : [];
@@ -553,10 +603,12 @@ function repairJsx(rel, code, exists = null) {
     });
     for (const name of gone) out = out.replace(new RegExp(`^[ \\t]*<${name}\\b[^>]*/>[ \\t]*\\r?\\n`, 'gm'), '').replace(new RegExp(`<${name}\\b[^>]*/>`, 'g'), '');
   }
+  cp('router-links', out);
   if (/from ['"]react-router(-dom)?['"]/.test(out) && !/<(BrowserRouter|Routes|Route)\b/.test(out)) {
     out = out.replace(/^import [^;\n]*from ['"]react-router(-dom)?['"];?[ \t]*\r?\n/m, '')
       .replace(/<Link(\s[^>]*?)\bto=/g, '<a$1href=').replace(/<\/Link>/g, '</a>');
   }
+  cp('stock-colours', out);
   // Tailwind's stock colours instead of the brief's: greys become text, muted text, surface and lines; any hue the primary
   out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
     const c = cls.replace(/(^|\s)((?:[\w-]+:)*)(text|bg|border|ring|divide|from|via|to)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(\d{2,3})(\/\d+)?(?=\s|$)/g, (m, sp, pre, kind, hue, n, alpha) => {
@@ -570,6 +622,7 @@ function repairJsx(rel, code, exists = null) {
     });
     return c === cls ? all : `className=${q}${c}${q}`;
   });
+  cp('own-background-text', out);
   // the text colour that belongs to an element's own background (and classes that don't exist, like text-on-surface)
   out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
     // a white card is the brief's card colour, so it suits dark designs too
@@ -585,6 +638,7 @@ function repairJsx(rel, code, exists = null) {
     if (/(^|\s)flex-col(\s|$)/.test(c) && /(^|\s)items-center(\s|$)/.test(c) && !/(^|\s)text-(left|center|right)(\s|$)/.test(c)) c += ' text-center';
     return c === cls ? all : `className=${q}${c}${q}`;
   });
+  cp('on-colour-text', out);
   // text-on-primary is only readable on bg-primary (same for accent): elsewhere it is the normal text colour
   out = out.replace(/className=(["'`])([^"'`]*)\1/g, (all, q, cls) => {
     let c = cls;
@@ -593,6 +647,7 @@ function repairJsx(rel, code, exists = null) {
     if (/(^|\s)absolute(\s|$)/.test(c) && /(^|\s)inset-0(\s|$)/.test(c) && !/(^|\s)-?z-/.test(c)) c += ' -z-10 pointer-events-none';
     return c === cls ? all : `className=${q}${c}${q}`;
   });
+  cp('section-spacing', out);
   // section spacing belongs on the <section>, once; inside it, the same padding repeated leaves big empty bands
   const big = /(^|\s)(?:md:|lg:)?py-(2[0-9]|3[0-9]|4[0-9])(?=\s|$)/g;
   const sections = [...out.matchAll(/<section\b[^>]*>/g)];
@@ -609,6 +664,7 @@ function repairJsx(rel, code, exists = null) {
     if (inner) out = out.replace(/<section\b([^>]*?)className=(["'`])([^"'`]*)\2/, (all, mid, q, cls) => (big.test(cls) ? all : `<section${mid}className=${q}${cls} py-24 md:py-32${q}`));
     big.lastIndex = 0;
   }
+  cp('phone-links', out);
   // phone numbers and emails in the text become links you can tap; links to nowhere go to the contact section
   out = out.replace(/(<a\b[^>]*>[\s\S]*?<\/a>)|>([^<>{}]*)(?=<)/g, (all, link, text) => {
     if (link || !text || !text.trim()) return all;
@@ -618,6 +674,7 @@ function repairJsx(rel, code, exists = null) {
     return `>${t}`;
   });
   out = out.replace(/href=(["'])#\1/g, 'href="#contact"');
+  cp('header-menu', out);
   // the phone menu closes when a link in it is tapped (else it stays open over the page)
   const toggle = /Header\.[jt]sx$/.test(rel) && out.match(/const\s*\[\s*(\w+)\s*,\s*(set\w+)\s*\]\s*=\s*useState\(\s*false\s*\)/);
   if (toggle) toggle.splice(1, 2, toggle[2], toggle[1]);
@@ -634,25 +691,30 @@ function repairJsx(rel, code, exists = null) {
       out = out.replace(new RegExp(`className=\\{\`([^\`]*)\\$\\{\\s*${toggle[2]}\\s*\\?`), (m, pre) => m.replace(pre, `${pre.trimEnd()} md:static md:flex md:items-center md:gap-2 md:border-0 md:bg-transparent `));
     }
   }
+  cp('section-width', out);
   if ((out.match(/<section\b/g) || []).length === 1) {
     const open = out.match(/<section\b[^>]*className="([^"]*)"[^>]*>/);
-    if (open && /(^|\s)container(\s|$)/.test(open[1]) && /(^|\s)bg-/.test(open[1])) {
+    if (open && (/(^|\s)container(\s|$)/.test(open[1]) || (/(^|\s)max-w-\S+/.test(open[1]) && /(^|\s)mx-auto(\s|$)/.test(open[1]))) && /(^|\s)bg-/.test(open[1])) {
       const cls = open[1].split(/\s+/);
-      const inner = cls.filter((c) => /^(container|flex|grid|flex-col|md:flex-row|lg:flex-row|items-\S+|justify-\S+|gap-\S+|md:gap-\S+|text-center|grid-cols-\S+|md:grid-cols-\S+|lg:grid-cols-\S+)$/.test(c));
+      const inner = cls.filter((c) => /^(container|max-w-\S+|mx-auto|px-\S+|md:px-\S+|lg:px-\S+|flex|grid|flex-col|md:flex-row|lg:flex-row|items-\S+|justify-\S+|gap-\S+|md:gap-\S+|text-center|grid-cols-\S+|md:grid-cols-\S+|lg:grid-cols-\S+)$/.test(c));
       const outer = cls.filter((c) => !inner.includes(c));
       const tag = open[0].replace(open[1], outer.join(' '));
       const end = out.lastIndexOf('</section>');
       out = out.slice(0, open.index) + tag + `<div className="${inner.join(' ')}">` + out.slice(open.index + open[0].length, end) + '</div>' + out.slice(end);
     }
   }
+  cp('quote-size', out);
   // quotes set like headlines take a whole screen each
   out = out.replace(/<blockquote\b[^>]*className="([^"]*)"/g, (tag, cls) => (/(^|\s)(md:|lg:)?text-([3-9]xl)\b/.test(cls)
     ? tag.replace(cls, `${cls.replace(/(^|\s)(md:|lg:)?text-([2-9]xl)\b/g, '').replace(/\s+/g, ' ').trim()} text-xl md:text-2xl`)
     : tag));
+  cp('one-h1', out);
   // the page has one h1, the headline in the hero; the brand in the header links to the top instead
   if (/Header\.[jt]sx$/.test(rel)) out = out.replace(/<h1\b([^>]*)>([\s\S]*?)<\/h1>/g, (m, attrs, inner) => `<a href="#top"${attrs}>${inner}</a>`);
+  cp('small-text', out);
   // nothing smaller than 14px
   out = out.replace(/className=("[^"]*"|'[^']*'|\{`[^`]*`\})/g, (m) => m.replace(/(^|[\s"'`:])text-xs\b/g, '$1text-sm'));
+  cp('form-fields', out);
   // form fields: the right keyboard on phones and autofill (type and autocomplete)
   out = out.replace(/<input\b(?:=>|[^>])*>/g, (tag) => {
     const attr = (n) => (tag.match(new RegExp(`\\b${n}=["']([^"']*)["']`)) || [])[1] || '';
@@ -668,8 +730,10 @@ function repairJsx(rel, code, exists = null) {
     if (!/\bautoComplete=/.test(t)) t = t.replace(/^<input\b/, `<input autoComplete="${kind}"`);
     return t;
   });
+  cp('arrows', out);
   // "→" after button and link text
   out = out.replace(/\s*(→|->)\s*(?=<\/(a|button)>)/g, '');
+  cp('block-text-colour', out);
   // dark text inside a block that has its own dark or coloured background (often the footer)
   const ON = { primary: 'on-primary', ink: 'bg', accent: 'on-accent' };
   for (const [bg, on] of Object.entries(ON)) {
@@ -684,7 +748,7 @@ function repairJsx(rel, code, exists = null) {
         const e = closeOf(inner, k.index);
         if (e > 0) { keep.push(inner.slice(k.index, e)); inner = inner.slice(0, k.index) + `\u0000${keep.length - 1}\u0000` + inner.slice(e); kr.lastIndex = k.index + 3; }
       }
-      inner = inner.replace(/className="([^"]*)"/g, (c, cls) => `className="${cls
+      inner = inner.replace(/className="([^"]*)"/g, (c, cls) => `className="${(/(^|\s)bg-/.test(cls) ? cls : cls.replace(new RegExp(`(^|\\s)text-${bg}(?=\\s|$)`, 'g'), `$1text-${on}`))
         .replace(/(^|\s)text-(ink|muted)(?=\s|$)/g, `$1text-${on}`)
         .replace(/(^|\s)hover:text-(primary|ink|on-primary|bg|on-accent)(?=\s|$)/g, (h, sp) => `${sp}hover:text-${bg === 'accent' ? on : 'accent'}`)}"`);
       inner = inner.replace(/\u0000(\d+)\u0000/g, (x, n) => keep[n]);
@@ -692,6 +756,7 @@ function repairJsx(rel, code, exists = null) {
       re.lastIndex = m.index + 1;
     }
   }
+  cp('menu-copy', out);
   // a copy of the header's phone menu inside another section (models copy the file they just saw)
   const menuCopy = !/Header\.[jt]sx$/.test(rel) && /\bMenu\b[^;]*from 'lucide-react'/.test(out) && out.match(/const\s*\[\s*(\w+)\s*,\s*(set\w+)\s*\]\s*=\s*useState\(\s*false\s*\)/);
   if (menuCopy) {
@@ -708,6 +773,36 @@ function repairJsx(rel, code, exists = null) {
       if (/href="#/.test(out.slice(open, i))) out = out.slice(0, open) + out.slice(i + 1);
     }
   }
+  cp('thank-you-message', out);
+  // a thank-you message that is there before anyone sends the form
+  const status = out.match(/<(p|div)\b[^>]*role="status"[^>]*>[\s\S]*?<\/\1>/);
+  if (status && /<form\b/.test(out) && !/(&&|\?)\s*\(?\s*$/.test(out.slice(0, status.index))) {
+    const flag = /\bsent\b/.test(out) ? 'done' : 'sent';
+    const set = `set${flag[0].toUpperCase()}${flag.slice(1)}`;
+    out = out.slice(0, status.index) + `{${flag} && ${status[0]}}` + out.slice(status.index + status[0].length);
+    if (/alert\([^)]*\);?/.test(out)) out = out.replace(/alert\([^)]*\);?/, `${set}(true);`);
+    else out = out.replace(/(onSubmit=\{[^]*?\.preventDefault\(\);?)/, `$1 ${set}(true);`);
+    out = out.replace(/((?:function\s+[A-Z]\w*\s*\([^)]*\)|const\s+[A-Z]\w*\s*=\s*\([^)]*\)\s*=>)\s*\{)/, `$1\n  const [${flag}, ${set}] = useState(false);`);
+    if (!/\buseState\b[^;\n]*from ['"]react['"]/.test(out)) {
+      if (/import\s*\{([^}]*)\}\s*from\s*['"]react['"]/.test(out)) out = out.replace(/import\s*\{([^}]*)\}\s*from\s*['"]react['"]/, (a, n) => `import { ${n.trim()}, useState } from 'react'`);
+      else if (/import\s+React\s+from\s+['"]react['"]/.test(out)) out = out.replace(/import\s+React\s+from\s+['"]react['"]/, "import React, { useState } from 'react'");
+      else out = `import { useState } from 'react';\n${out}`;
+    }
+  }
+  cp('footer-stack', out);
+  // a name and a line of text side by side with no space between them (often the footer)
+  out = out.replace(/<div className="([^"]*)">(\s*<h([1-6])\b[^>]*>[\s\S]*?<\/h\3>\s*<p\b)/g, (all, cls, rest) => (/(^|\s)flex(\s|$)/.test(cls) && !/flex-col|gap-|space-x-/.test(cls) ? `<div className="${cls.replace(/(^|\s)flex(?=\s|$)/, '$1flex flex-col')}">${rest}` : all));
+  cp('faq-chevron', out);
+  // a tick as the open/close sign of a question
+  if (/<(summary|button)\b[^>]*>(?:(?!<\/(?:summary|button)>)[\s\S])*?<Check\b/.test(out) && /<details\b|aria-expanded|id="faq"/.test(out)) out = out.replace(/<Check\b/g, '<ChevronDown');
+  cp('unused-icons', out);
+  // icons imported but never used
+  out = out.replace(/import\s*\{([^}]*)\}\s*from\s*['"]lucide-react['"];?[ \t]*(\r?\n)?/, (line, names, nl) => {
+    const rest = out.replace(line, '');
+    const used = names.split(',').map((n) => n.trim()).filter((n) => n && ((k) => new RegExp(`<${k}\\b|[{(\\[,:=?]\\s*${k}\\b`).test(rest))(n.split(/\s+as\s+/).pop()));
+    return used.length ? `import { ${used.join(', ')} } from 'lucide-react';${nl || ''}` : '';
+  });
+  cp('missing-icons', out);
   const known = new Set(ICONS);
   const declared = new Set();
   for (const m of out.matchAll(/import\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from/g)) {
@@ -733,4 +828,4 @@ function stepFiles(list, i, vite = true) {
   return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
 }
 
-module.exports = { lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
+module.exports = { onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };

@@ -72,10 +72,10 @@ function fixProject(root) {
     if (!/\.(jsx|tsx)$/.test(rel) && !/<[A-Z]/.test(c)) continue;
     const have = declared(c);
     const hooks = HOOKS.filter((h) => new RegExp(`\\b${h}\\s*\\(`).test(c) && !have.has(h));
-    if (hooks.length) { c = addImport(c, hooks, 'react'); changes.push({ rel, what: `imported ${hooks.join(', ')} from react` }); }
+    if (hooks.length) { c = addImport(c, hooks, 'react'); changes.push({ rel, kind: 'hook-import', what: `imported ${hooks.join(', ')} from react` }); }
     if (hasLucide) {
       const missing = [...new Set([...c.matchAll(/<([A-Z][A-Za-z0-9]*)\b/g)].map((m) => m[1]))].filter((n) => icons.has(n) && !have.has(n));
-      if (missing.length) { c = addImport(c, missing, 'lucide-react'); changes.push({ rel, what: `imported the ${missing.join(', ')} icon${missing.length > 1 ? 's' : ''}` }); }
+      if (missing.length) { c = addImport(c, missing, 'lucide-react'); changes.push({ rel, kind: 'icon-import', what: `imported the ${missing.join(', ')} icon${missing.length > 1 ? 's' : ''}` }); }
     }
     code.set(rel, c);
   }
@@ -89,13 +89,13 @@ function fixProject(root) {
       const hasDefault = /\bexport\s+default\b/.test(t);
       if (m[1] && !hasDefault && new RegExp(`\\bexport\\s+(?:function|const|let|class)\\s+${m[1]}\\b`).test(t)) {
         t = `${t.replace(/\s*$/, '')}\n\nexport default ${m[1]};\n`;
-        changes.push({ rel: target, what: `added "export default ${m[1]}" (${rel} imports it that way)` });
+        changes.push({ rel: target, kind: 'default-export', what: `added "export default ${m[1]}" (${rel} imports it that way)` });
       }
       for (const n of (m[2] || '').split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean)) {
         const named = new RegExp(`\\bexport\\s+(?:function|const|let|class)\\s+${n}\\b|\\bexport\\s*\\{[^}]*\\b${n}\\b`).test(t);
         if (!named && new RegExp(`\\bexport\\s+default\\s+(?:function\\s+${n}\\b|${n}\\s*;?\\s*$)`, 'm').test(t)) {
           t = `${t.replace(/\s*$/, '')}\n\nexport { ${n} };\n`;
-          changes.push({ rel: target, what: `added "export { ${n} }" (${rel} imports it with braces)` });
+          changes.push({ rel: target, kind: 'named-export', what: `added "export { ${n} }" (${rel} imports it with braces)` });
         }
       }
       code.set(target, t);

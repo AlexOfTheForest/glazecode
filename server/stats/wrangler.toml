@@ -1,0 +1,13 @@
+name = "glazecode-stats"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# No request logs: the worker never needs to know who sent a report.
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "glazecode-stats"
+# Filled in by "npx wrangler d1 create glazecode-stats" (see README.md).
+database_id = ""

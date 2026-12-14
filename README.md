@@ -47,7 +47,7 @@ their servers, or don't show you what they send. Glazecode makes three promises:
 |---|---|
 | **Your model, always free** | Bring-your-own-model is the *only* mode. No account, no subscription, no "Pro" tier. |
 | **Nothing hidden** | Every request the AI makes is shown in the **AI Traffic Log**: URL, headers (keys redacted), the full prompt *including the system prompt*, and the full response. A copy is saved as `requests.jsonl` on your PC. |
-| **No middleman** | Glazecode has no servers. It talks **only** to the endpoint you configure. Telemetry is off (inherited from VSCodium). |
+| **No middleman** | Your code and prompts go **only** to the endpoint you configure. Telemetry is off (inherited from VSCodium). If you turn on *Help improve Glazecode* (off by default), it also sends anonymous daily counts of which automatic repairs ran: never code, prompts or names ([PRIVACY.md](PRIVACY.md)). |
 | **Checkable, not just claimed** | Built in public by GitHub Actions, checksums and signed build provenance on every release, zero npm dependencies in what you download. (The optional Copilot add-on is fetched only if you pick Copilot, with pinned checksums.) See [SECURITY.md](SECURITY.md) for the full list of network requests and how to verify a download. |
 
 ## Install (Windows 10/11, x64)

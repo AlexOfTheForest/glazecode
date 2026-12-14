@@ -20,10 +20,13 @@ const planner = require('./plan');
 const website = require('./website');
 const hints = require('./hints');
 const autofix = require('./autofix');
+const stats = require('./stats');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
 const MODE_KEY = 'glazecode.chatMode';
+const RECENT_KEY = 'glazecode.recentProjects';
+const FRESH_KEY = 'glazecode.freshChat'; // set before the window reloads into another project
 const ASK_RULES = [
   'You are in Ask mode: answer questions and explain, but do not change the project.',
   'Never label a code block with a file path, so nothing is written to disk. Show code only as examples.',
@@ -46,6 +49,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stripThink = (t) => t.replace(/^\s*<think>[\s\S]*?(<\/think>\s*|$)/, '');
 
 /** A plan saved while running was cut off by a closed window: show it as paused. */
+/** The folder open in the editor, or null. */
+function openFolder() {
+  const ws = vscode.workspace.workspaceFolders;
+  return Array.isArray(ws) && ws.length && typeof ws[0].uri.fsPath === 'string' ? ws[0].uri.fsPath : null;
+}
+
 function restorePlan(p) {
   if (!p || !Array.isArray(p.steps)) return null;
   if (p.state === 'running' || p.state === 'planning') {
@@ -82,7 +91,9 @@ class ChatViewProvider {
     this.mode = String(context.globalState.get(MODE_KEY) || 'agent'); // agent | ask | custom:<name>
     this.projectRoot = null; // where chat-created files go when no folder is open
     // Restore the last chat so a closed window or crash doesn't lose it.
-    const saved = context.globalState.get(SAVE_KEY);
+    const fresh = context.globalState.get(FRESH_KEY);
+    if (fresh) context.globalState.update(FRESH_KEY, undefined);
+    const saved = fresh ? null : context.globalState.get(SAVE_KEY);
     this.chatId = (saved && saved.id) || chats.newId();
     if (saved && Array.isArray(saved.messages)) {
       this.messages = saved.messages;
@@ -155,6 +166,63 @@ class ChatViewProvider {
     this.save();
     this.post({ type: 'cleared' });
     this.pushContext();
+    this.pushProject();
+  }
+
+  /** Which project the chat works in, and the ones it can switch to. */
+  pushProject() {
+    const open = openFolder();
+    const cur = open || this.projectRoot;
+    if (cur) this.rememberProject(cur);
+    const seen = new Set(cur ? [cur.toLowerCase()] : []);
+    const recent = [];
+    const add = (p) => { if (p && !seen.has(p.toLowerCase()) && fsp.existsSync(p)) { seen.add(p.toLowerCase()); recent.push(p); } };
+    for (const p of this.context.globalState.get(RECENT_KEY) || []) add(p);
+    // projects made in the chat before this list existed
+    try {
+      fsp.readdirSync(PROJECTS, { withFileTypes: true }).filter((e) => e.isDirectory())
+        .map((e) => path.join(PROJECTS, e.name)).map((p) => [p, fsp.statSync(p).mtimeMs]).sort((a, b) => b[1] - a[1]).forEach(([p]) => add(p));
+    } catch { /* none yet */ }
+    this.post({
+      type: 'project',
+      current: cur ? { name: path.basename(cur), path: cur, open: !!open } : null,
+      recent: recent.slice(0, 6).map((p) => ({ name: path.basename(p), path: p })),
+    });
+  }
+
+  rememberProject(p) {
+    const list = (this.context.globalState.get(RECENT_KEY) || []).filter((x) => x.toLowerCase() !== p.toLowerCase());
+    if (list[0] === p) return;
+    this.context.globalState.update(RECENT_KEY, [p, ...list].slice(0, 12));
+  }
+
+  async pickFolder() {
+    const got = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Open project', title: 'Choose a project folder' });
+    if (got && got[0]) await this.openProject(got[0].fsPath);
+  }
+
+  /** Work in another folder: the window opens it (that is how the editor shows its files), with a new chat. */
+  async openProject(dir) {
+    if (!dir || !fsp.existsSync(dir)) { this.pushProject(); return; }
+    const open = openFolder();
+    if (open && open.toLowerCase() === dir.toLowerCase()) return;
+    if (this.busy) this.busy.abort();
+    this.save();
+    this.rememberProject(dir);
+    await this.context.globalState.update(FRESH_KEY, true);
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(dir), { forceNewWindow: false });
+  }
+
+  /** A new chat whose first request makes a new, empty project folder. */
+  async startFromScratch() {
+    if (openFolder()) {
+      if (this.busy) this.busy.abort();
+      this.save();
+      await this.context.globalState.update(FRESH_KEY, true);
+      await vscode.commands.executeCommand('workbench.action.closeFolder');
+      return;
+    }
+    this.clear();
   }
 
   /** The few latest chats, shown on the empty chat screen. */
@@ -418,6 +486,7 @@ class ChatViewProvider {
         this.pushModes();
         if (this.pendingPrefill) { this.post({ type: 'prefill', text: this.pendingPrefill }); this.pendingPrefill = null; }
         this.pushContext();
+        this.pushProject();
         this.pushHistory();
         this.pushRecent();
         this.pushUpdate();
@@ -451,6 +520,10 @@ class ChatViewProvider {
       case 'file': return this.fileAction(m);
       case 'undoAll': return this.undoAll(m.runId);
       case 'preview': return this.openPreview(m.runId);
+      case 'projects': return this.pushProject();
+      case 'pickFolder': return this.pickFolder();
+      case 'openProject': return this.openProject(String(m.root || ''));
+      case 'scratch': return this.startFromScratch();
       case 'openFolder': return m.root && vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(m.root), { forceNewWindow: false });
       case 'reveal': return m.root && vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(m.root));
       case 'setKey':
@@ -488,6 +561,8 @@ class ChatViewProvider {
     for (let i = 2; fsp.existsSync(dir); i++) dir = path.join(base, `${slug}-${i}`);
     fsp.mkdirSync(dir, { recursive: true });
     this.projectRoot = dir;
+    this.rememberProject(dir);
+    this.pushProject();
     this.post({ type: 'project', root: dir });
     return dir;
   }
@@ -723,6 +798,9 @@ class ChatViewProvider {
     }
     // Even without a usable brief (server error, odd reply) the site gets a look: parseBrief fills the gaps.
     const brief = website.parseBrief(stripThink(text), sug);
+    stats.count('website.started');
+    stats.count(`website.kind.${brief.kind}`);
+    stats.count(`website.model.${stats.sizeOf(providers.config().chatModel)}`);
     // small models often start with "Welcome to …" or "Your health, our priority": then a few options, the first good one
     if (!brief.headline && !failed) {
       let options = '';
@@ -743,7 +821,7 @@ class ChatViewProvider {
         fsp.writeFileSync(full, content);
       }
     }
-    this.plan = { goal, web: true, vite, brief, steps: list.map((s) => ({ text: s.title, kind: s.kind, variant: s.variant, status: 'todo' })), index: 0, state: 'running' };
+    this.plan = { goal, web: true, vite, brief, tones: website.tones(list), steps: list.map((s) => ({ text: s.title, kind: s.kind, variant: s.variant, status: 'todo' })), index: 0, state: 'running' };
     this.messages.push({ role: 'assistant', content: `Design brief:\n${website.briefText(brief)}\n\nPlan:\n${list.map((s, i) => `${i + 1}. ${s.title}`).join('\n')}`, kind: 'plan' });
     this.post({ type: 'notice', text: `Design: ${brief.mood ? `${brief.mood} · ` : ''}${brief.fonts.head} + ${brief.fonts.body} · ${brief.colours.primary} on ${brief.colours.background}${failed ? ' (the brief failed, so Glazecode picked a look)' : ''}`, design: { name: brief.name || '', colours: brief.colours, sections: list.slice(2, -1).map((s) => s.title) } });
     this.save();
@@ -787,6 +865,7 @@ class ChatViewProvider {
       step.status = 'done';
       if (p.index + 1 >= p.steps.length) {
         p.state = 'done';
+        if (p.web) stats.count('website.finished');
         this.postPlan();
         this.save();
         return;
@@ -871,7 +950,7 @@ class ChatViewProvider {
       getRoot: async () => this.ensureRoot(this.lastUserText()),
       peekRoot: () => this.root(),
       hints: this.hintFiles(),
-      repair: (rel, code) => (this.websiteWork(snap) ? website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p))) : code),
+      repair: (rel, code) => (this.websiteWork(snap) ? website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p)), this.plan && this.plan.web && this.plan.state === 'running' ? this.plan.tones : null) : code),
       post: (msg) => {
         this.post({ ...msg, runId });
         if (msg.type === 'fileDone' && /\.html?$/i.test(msg.path)) this.autoPreview(run, msg.path);
@@ -1018,7 +1097,9 @@ class ChatViewProvider {
     status('checking for errors…');
     const errs = await this.collectErrors(run);
     if (token !== this.verifyToken) return; // the user moved on
+    for (const e of errs) stats.count(`error.${hints.kind(e)}`);
     if (!errs.length) {
+      if (this.repairAttempt) stats.count(`repair-loop.fixed-after.${this.repairAttempt}`);
       status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : 'checked: no errors found', { ok: true });
       this.repairAttempt = 0;
       return;
@@ -1026,17 +1107,20 @@ class ChatViewProvider {
     if (this.repairAttempt >= MAX_REPAIRS) {
       status(`still ${errs.length} error${errs.length === 1 ? '' : 's'} after ${MAX_REPAIRS} repair attempts`, { error: true });
       this.post({ type: 'repairFailed', runId: run.id, errors: errs });
+      stats.count('repair-loop.gave-up');
       this.repairAttempt = 0;
       return;
     }
     // mistakes with only one right fix: fixed here, then checked again, before the model is asked
     const fixedHere = autofix.fixProject(run.root);
     if (fixedHere.length) {
+      for (const x of fixedHere) stats.count(`autofix.${x.kind}`);
       this.post({ type: 'notice', text: `Fixed without the AI: ${fixedHere.map((x) => `${x.rel} ${x.what}`).join('; ')}.` });
       return this.verify(run);
     }
     if (!run.selfFixed && this.canRun() && devserver.missingReactFiles(run.root)) {
       run.selfFixed = true;
+      stats.count('autofix.package-json');
       status('this React app has no package.json, adding one…', { error: true });
       await this.autoPreview(run, null, { final: true });
       return this.verify(run);
@@ -1045,6 +1129,7 @@ class ChatViewProvider {
     const sig = errs.join('\n');
     const same = this.repairAttempt > 0 && sig === this.lastRepairSig;
     this.lastRepairSig = sig;
+    if (same) stats.count('repair-loop.same-errors');
     this.repairAttempt++;
     status(`found ${errs.length} error${errs.length === 1 ? '' : 's'}, repairing…`, { error: true });
     await this.repairWith(run.root, errs, { same });
