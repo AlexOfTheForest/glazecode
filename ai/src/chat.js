@@ -421,7 +421,7 @@ class ChatViewProvider {
       case 'openFolder': return m.root && vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(m.root), { forceNewWindow: false });
       case 'reveal': return m.root && vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(m.root));
       case 'setKey':
-        if (await vscode.commands.executeCommand('glazecode.setApiKey')) this.post({ type: 'notice', text: 'API key saved. Send your message again.' });
+        if (await vscode.commands.executeCommand('glazecode.setApiKey')) this.post({ type: 'notice', text: providers.config().apiType === 'chatgpt' ? 'Signed in. Send your message again.' : 'API key saved. Send your message again.' });
         break;
       case 'openLog': return vscode.commands.executeCommand('glazecode.openLog');
     }
@@ -829,7 +829,8 @@ class ChatViewProvider {
 
     if (failed && !stopped && !(dropped && autoGo)) {
       this.lastOutcome = 'failed';
-      if (providers.isAuthError(failed)) this.post({ type: 'error', message: `Your server rejected the request (HTTP ${failed.status}): it needs a valid API key.\n\n${failed.message}`, setKey: true });
+      if (failed.plan) this.post({ type: 'error', message: failed.message, signIn: failed.name === 'SignInNeeded', retry: !!failed.retryable });
+      else if (providers.isAuthError(failed)) this.post({ type: 'error', message: `Your server rejected the request (HTTP ${failed.status}): it needs a valid API key.\n\n${failed.message}`, setKey: true });
       else this.post({ type: 'error', message: failed.message, configure: failed instanceof providers.NotConfiguredError, retry: !reply && !(failed instanceof providers.NotConfiguredError) });
       return;
     }

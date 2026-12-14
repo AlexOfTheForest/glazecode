@@ -23,7 +23,7 @@ const CATALOG = [
 ];
 
 // Cloud providers for PCs that are too weak to run a model well. All are pay-per-use APIs (several have a
-// free tier); an app subscription such as ChatGPT Plus or Claude Pro does not include API access.
+// free tier). A ChatGPT plan can be used instead through Sign in with ChatGPT (chatgpt.js).
 const CLOUD = [
   { id: 'openrouter', name: 'OpenRouter', mark: 'OR', color: '#6467f2', apiType: 'openai', baseUrl: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/keys', note: 'One key for hundreds of models, including free ones.', prefer: [/qwen.*coder/i, /claude.*sonnet/i, /deepseek/i] },
   { id: 'anthropic', name: 'Anthropic (Claude)', mark: 'A', color: '#d97757', apiType: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', keyUrl: 'https://console.anthropic.com/settings/keys', note: 'Claude models, very strong at code. Pay per use.', prefer: [/sonnet/i, /opus/i] },

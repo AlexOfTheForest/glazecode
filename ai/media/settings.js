@@ -294,8 +294,9 @@
     try { host = new URL(v.baseUrl).host; } catch { /* keep */ }
     $('#stModel').textContent = v.chatModel || 'no model chosen yet';
     $('#stModel').classList.toggle('none', !v.chatModel);
-    $('#stHost').textContent = `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
-    $('#keyBtn').textContent = state.hasKey ? 'Change API key…' : 'Set API key…';
+    const plan = v.apiType === 'chatgpt';
+    $('#stHost').textContent = plan ? 'ChatGPT plan · no API key needed' : `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
+    $('#keyBtn').textContent = plan ? 'Sign in again…' : state.hasKey ? 'Change API key…' : 'Set API key…';
     $('#chatsDesc').textContent = `${state.chats} chat${state.chats === 1 ? '' : 's'} stored on this PC only.`;
     $('#ver').textContent = state.version ? `Glazecode ${state.version}` : '';
   }
@@ -428,8 +429,9 @@
       <div class="su-head">
         <div class="su-icon"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5H7z"/></svg></div>
         <div class="txt"><div class="label">Or use a cloud AI</div>
-          <div class="desc">Best for older PCs and for the strongest models. You create an account with a provider and pay them per use (a small app usually costs cents), or use a free tier. A ChatGPT Plus or Claude Pro subscription does not include this: you need an API key.</div></div>
+          <div class="desc">Best for older PCs and for the strongest models. Already pay for ChatGPT? Sign in and use your plan. Otherwise pick a provider below: several have a free tier, and the rest charge per use (a small app usually costs cents).</div></div>
       </div>
+      <div class="plan" id="plan"></div>
       <div class="clouds" id="clouds"></div>`;
     return el;
   }
@@ -443,6 +445,27 @@
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${esc(i.fg)}" fill-rule="evenodd" d="${esc(i.d)}"/></svg>`;
   }
 
+  let planState = {};
+  function renderPlan() {
+    const box = $('#plan');
+    if (!box) return;
+    const p = state.chatgpt || {};
+    const openai = (state.cloud || []).find((c) => c.id === 'openai');
+    const st = planState;
+    const busy = p.busy || st.busy;
+    let btns;
+    if (busy) btns = '<button class="btn small" data-plan="cancel">Cancel</button>';
+    else if (p.signedIn) btns = `<button class="btn small" data-plan="usage">See usage<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small${p.active ? '' : ' primary'}" data-plan="in">${p.active ? 'Change model' : 'Use it'}</button><button class="btn small" data-plan="out">Sign out</button>`;
+    else btns = '<button class="btn small primary" data-plan="in">Continue with ChatGPT</button>';
+    const who = p.signedIn ? `Signed in${p.email ? ` as ${esc(p.email)}` : ''}. Requests count toward your plan's limits, which are shared with ChatGPT and Codex.` : 'Have ChatGPT Plus, Pro, Business or Go? Sign in once and Glazecode uses your plan instead of an API key. You sign in on OpenAI\'s own page, so Glazecode never sees your password.';
+    box.innerHTML = `<div class="cloud wide${p.active ? ' active' : ''}">
+      <div class="c-top"><span class="mark${openai && openai.icon ? ' logo' : ''}" data-c="${esc((openai && openai.icon && openai.icon.bg) || '#10a37f')}">${(openai && logo(openai)) || 'AI'}</span><div><b>Sign in with ChatGPT</b>${p.active ? '<em>connected</em>' : p.signedIn ? '<em>signed in</em>' : ''}<p>${who}</p></div></div>
+      <div class="c-btns">${btns}</div>
+      ${st.text || busy ? `<div class="c-st ${busy ? 'busy' : st.ok ? 'ok' : 'bad'}">${esc(st.text || (p.signedIn ? 'Asking which models your plan includes…' : 'Waiting for you to sign in in your browser…'))}</div>` : ''}
+    </div>`;
+    box.querySelectorAll('.mark').forEach((m) => m.style.setProperty('--c', m.dataset.c));
+  }
+
   const cloudState = {};
   function renderClouds() {
     const box = $('#clouds');
@@ -451,7 +474,7 @@
     try { host = new URL(state.values.baseUrl).host; } catch { /* none */ }
     box.innerHTML = state.cloud.map((p) => {
       const st = cloudState[p.id] || {};
-      const active = host && host === new URL(p.baseUrl).host;
+      const active = state.values.apiType !== 'chatgpt' && host && host === new URL(p.baseUrl).host;
       return `<div class="cloud${active ? ' active' : ''}">
         <div class="c-top"><span class="mark${p.icon ? ' logo' : ''}" data-c="${esc((p.icon && p.icon.bg) || p.color)}">${logo(p) || esc(p.mark)}</span><div><b>${esc(p.name)}</b>${active ? '<em>connected</em>' : ''}<p>${esc(p.note)}</p></div></div>
         <div class="c-btns"><button class="btn small" data-key="${p.id}">Get a key<svg class="ext" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5"/><path d="M11 9.5v3H3.5V5h3"/></svg></button><button class="btn small ${active ? '' : 'primary'}" data-connect="${p.id}">${active ? 'Change' : 'Connect'}</button></div>
@@ -484,6 +507,13 @@
     if (k) { press(k); send({ type: 'cloudKeyPage', id: k.dataset.key }); }
     const c = t.closest('[data-connect]');
     if (c) { press(c); send({ type: 'cloudConnect', id: c.dataset.connect }); }
+    const pl = t.closest('[data-plan]');
+    if (pl) {
+      press(pl);
+      const act = pl.dataset.plan;
+      if (act === 'in') { planState = { busy: true }; renderPlan(); }
+      send({ type: { in: 'chatgptSignIn', out: 'chatgptSignOut', cancel: 'chatgptCancel', usage: 'chatgptUsage' }[act] });
+    }
   });
 
   // ---------- agents ----------
@@ -607,8 +637,9 @@
     if (m.type === 'progress') progress(m);
     if (m.type === 'setupDone') setupDone(m);
     if (m.type === 'cloud') { cloudState[m.id] = m.cancelled ? {} : m; renderClouds(); }
+    if (m.type === 'chatgpt') { planState = m.cancelled ? {} : m; renderPlan(); }
     if (m.type === 'goto') { const s = document.getElementById('sec-' + m.id); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    if (m.type === 'state') { const firstAgents = !state.agents; state = m; paint(); renderClouds(); renderSupport(); renderAgents(firstAgents); renderConnections(); renderTeam(); document.body.classList.add('ready'); }
+    if (m.type === 'state') { const firstAgents = !state.agents; state = m; paint(); renderPlan(); renderClouds(); renderSupport(); renderAgents(firstAgents); renderConnections(); renderTeam(); document.body.classList.add('ready'); }
     if (m.type === 'test') {
       const o = $('#testOut');
       o.className = 'test ' + (m.ok ? 'ok' : 'bad');

@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const providers = require('./providers');
+const chatgpt = require('./chatgpt');
 const chats = require('./chats');
 const localai = require('./localai');
 const connections = require('./connections');
@@ -13,7 +14,7 @@ let setupAbort = null; // AbortController of a running download
 
 // Settings the page may change, and the type each must have. Anything else is refused.
 const KEYS = {
-  apiType: ['openai', 'anthropic'],
+  apiType: ['openai', 'anthropic', 'chatgpt'],
   baseUrl: 'string',
   chatModel: 'string',
   language: ['', 'en', 'de', 'es', 'fr', 'it', 'pt-br', 'pl', 'cs', 'ru', 'tr', 'ja', 'ko', 'zh-cn'],
@@ -83,6 +84,10 @@ function show(context, section) {
       case 'localSetup': return localSetup(context, String(m.model || ''));
       case 'localCancel': if (setupAbort) setupAbort.abort(); return;
       case 'cloudConnect': return cloudConnect(context, String(m.id || ''));
+      case 'chatgptSignIn': return signInChatGPT(context);
+      case 'chatgptCancel': if (signInAbort) signInAbort.abort(); return;
+      case 'chatgptSignOut': return signOutChatGPT(context);
+      case 'chatgptUsage': return vscode.env.openExternal(vscode.Uri.parse(chatgpt.USAGE_URL));
       case 'support': {
         const l = supportLinks().find((x) => x.id === m.id);
         if (l) vscode.env.openExternal(vscode.Uri.parse(l.url));
@@ -145,10 +150,13 @@ async function pushState(context) {
   const c = providers.config();
   let hasKey = false;
   try { hasKey = !!(await providers.getApiKey(c.baseUrl)); } catch { /* no secret storage */ }
+  let plan = { signedIn: false };
+  try { plan = await chatgpt.status(); } catch { /* no secret storage */ }
   panel.webview.postMessage({
     type: 'state',
     values,
     hasKey,
+    chatgpt: { ...plan, busy: !!signInAbort, active: c.apiType === 'chatgpt' },
     chats: chats.list(context.globalState).length,
     version: context.extension.packageJSON.version,
     support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),
@@ -283,6 +291,71 @@ async function cloudConnect(context, id) {
   pushState(context);
 }
 
+let signInAbort = null;
+
+/** Sign in with ChatGPT, pick a model and switch the chat to it. Also used by the command palette. */
+async function signInChatGPT(context) {
+  if (signInAbort) return;
+  signInAbort = new AbortController();
+  pushState(context);
+  const signIn = async () => {
+    post({ type: 'chatgpt', busy: true, text: 'Waiting for you to sign in in your browser…' });
+    await chatgpt.signIn(signInAbort.signal);
+    post({ type: 'chatgpt', busy: true, text: 'Signed in. Asking which models your plan includes…' });
+  };
+  let ids;
+  try {
+    const now = await chatgpt.status();
+    if (!now.signedIn || !now.planUsage) await signIn();
+    try {
+      ids = await chatgpt.listModels();
+    } catch (e) {
+      if (e.name !== 'SignInNeeded') throw e;
+      await signIn(); // the saved sign-in ran out
+      ids = await chatgpt.listModels();
+    }
+  } catch (e) {
+    post({ type: 'chatgpt', ok: false, cancelled: !!e.cancelled, text: e.cancelled ? '' : String(e.message || e).split('\n')[0] });
+    if (!panel && !e.cancelled) vscode.window.showErrorMessage(`Glazecode: ${e.message}`);
+    return false;
+  } finally {
+    signInAbort = null;
+    pushState(context);
+  }
+  if (!ids.length) { post({ type: 'chatgpt', ok: false, text: 'You\'re signed in, but OpenAI lists no models for your plan yet.' }); return false; }
+  const pick = await vscode.window.showQuickPick(ids.map((m, i) => ({ label: m, description: i === 0 ? 'suggested' : '' })), {
+    title: 'ChatGPT plan: which model should Glazecode use?', placeHolder: 'The first one is a good choice', ignoreFocusOut: true,
+  });
+  if (!pick) { post({ type: 'chatgpt', ok: true, text: 'Signed in. Pick a model in the chat\'s model menu.' }); }
+  const cfg = vscode.workspace.getConfiguration('glazecode');
+  const model = pick ? pick.label : ids[0];
+  await connections.remember(context.globalState, { apiType: 'chatgpt', baseUrl: chatgpt.ID, model, models: ids.slice(0, 12), maxContextChars: 60000, autocompleteMode: 'chat' });
+  if (pick) {
+    await dropExtraHeaders(cfg);
+    const set = { apiType: 'chatgpt', baseUrl: chatgpt.ID, chatModel: model, maxContextChars: 60000, 'autocomplete.mode': 'chat', 'autocomplete.model': '' };
+    for (const [k, v] of Object.entries(set)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+    post({ type: 'chatgpt', ok: true, text: `Connected · ${model}. Your ChatGPT plan pays for it.` });
+    if (!panel) vscode.window.showInformationMessage(`Glazecode now uses ${model} through your ChatGPT plan.`);
+  }
+  pushState(context);
+  return !!pick;
+}
+
+async function signOutChatGPT(context) {
+  const ok = await vscode.window.showWarningMessage('Sign out of ChatGPT? Glazecode will stop using your plan.', { modal: true }, 'Sign out');
+  if (!ok) return;
+  const revoked = await chatgpt.signOut();
+  await connections.forget(context.globalState, chatgpt.ID);
+  if (providers.config().apiType === 'chatgpt') {
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    const other = connections.list(context.globalState)[0];
+    if (other && other.models[0]) await connections.use(context.globalState, other.baseUrl, other.models[0]);
+    else for (const k of ['apiType', 'baseUrl', 'chatModel']) await cfg.update(k, undefined, vscode.ConfigurationTarget.Global);
+  }
+  post({ type: 'chatgpt', ok: true, text: revoked ? 'Signed out.' : 'Signed out here. OpenAI didn\'t confirm, so you can also remove Glazecode in ChatGPT → Settings → Connected apps.' });
+  pushState(context);
+}
+
 function supportLinks() {
   let sup = {};
   try { sup = require(require('path').join(vscode.env.appRoot, 'product.json')).glazecodeSupport || {}; } catch { /* dev host */ }
@@ -302,4 +375,4 @@ function html(webview, media) {
 <body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
 }
 
-module.exports = { show, _valid: valid };
+module.exports = { show, signInChatGPT, _valid: valid };

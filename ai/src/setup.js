@@ -3,6 +3,7 @@ const vscode = require('vscode');
 const providers = require('./providers');
 
 const PRESETS = [
+  { label: '$(account) Sign in with ChatGPT', description: 'use your ChatGPT Plus or Pro plan, no API key', chatgpt: true },
   { label: '$(server-process) Ollama', description: 'local · http://localhost:11434/v1', apiType: 'openai', baseUrl: 'http://localhost:11434/v1', local: true },
   { label: '$(server-process) LM Studio', description: 'local · http://localhost:1234/v1', apiType: 'openai', baseUrl: 'http://localhost:1234/v1', local: true },
   { label: '$(server-process) llama.cpp server', description: 'local · http://localhost:8080/v1', apiType: 'openai', baseUrl: 'http://localhost:8080/v1', local: true },
@@ -16,6 +17,7 @@ async function configureModel() {
     placeHolder: 'Glazecode only ever talks to the endpoint you choose here',
   });
   if (!preset) return false;
+  if (preset.chatgpt) return vscode.commands.executeCommand('glazecode.signInChatGPT');
 
   let baseUrl = preset.baseUrl;
   if (preset.custom) {
@@ -122,7 +124,8 @@ async function pickModel(models, title, placeHolder) {
 }
 
 async function setApiKey() {
-  const { baseUrl } = providers.config();
+  const { baseUrl, apiType } = providers.config();
+  if (apiType === 'chatgpt') return vscode.commands.executeCommand('glazecode.signInChatGPT'); // a plan has no key: sign in again
   const key = await askKey(baseUrl);
   if (key === undefined) return false;
   await providers.storeApiKey(baseUrl, key);

@@ -75,7 +75,9 @@ When a new version is out, an **Update to x.y.z** button appears in the status b
 **Easiest:** open Glazecode → **Set up AI** (Home, the status bar, or Settings → AI setup) → **Check my PC**.
 Glazecode looks at your memory, graphics card and free space and tells you honestly what runs well.
 One click installs [Ollama](https://ollama.com) (its installer must be signed by Ollama), downloads the model and connects it.
-If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, GitHub Models, DeepSeek). These need an API key from the provider and are paid per use or have a free tier; a ChatGPT Plus or Claude Pro subscription doesn't include API access. **GitHub Models** only needs a GitHub account (free with daily limits; GitHub Copilot plans get higher limits).
+If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, GitHub Models, DeepSeek). These need an API key from the provider and are paid per use or have a free tier. **GitHub Models** only needs a GitHub account (free with daily limits; GitHub Copilot plans get higher limits).
+
+**Already pay for ChatGPT?** Click **Continue with ChatGPT** in Set up AI and sign in on OpenAI's own page. Glazecode then uses your Plus, Pro, Business or Go plan instead of an API key, through OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). Glazecode never sees your password, the sign-in is kept in the Windows Credential Manager, and requests count toward the same limits as ChatGPT and Codex. OpenAI still calls this a preview. A Claude Pro or Max plan can't be used this way: Anthropic doesn't allow other apps to use it, so Claude needs an API key.
 
 Connect as many as you like: the model menu under the chat box lists every model from every server you connected, so you can switch with one click.
 
@@ -89,7 +91,7 @@ ollama pull qwen2.5-coder:1.5b    # fast autocomplete
 Open Glazecode → **Connect model** (on the home screen or the status bar) → *Ollama* → pick the models. Done.
 
 Other options in the same dialog: **LM Studio**, **llama.cpp server**, **any OpenAI-compatible URL** (vLLM, LocalAI, a GPU box on your LAN, OpenRouter, Groq…), or **Anthropic-compatible** APIs.
-API keys are stored in the Windows Credential Manager, never in settings files or logs.
+API keys and the ChatGPT sign-in are stored in the Windows Credential Manager, never in settings files or logs.
 
 ## Features
 

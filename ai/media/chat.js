@@ -612,7 +612,7 @@
       case 'error': {
         if (current) clearInterval(current.timer);
         if (current && !current.raw) { current.el.remove(); current = null; }
-        const el = h('div', 'msg error', `<div class="who">error</div><div class="text">${inline(m.message)}</div>${m.configure ? '<button class="link" data-configure>Connect a model →</button>' : ''}${m.setKey ? '<button class="link" data-setkey>Set API key →</button>' : ''}${m.retry ? '<button class="link" data-retry>Try again →</button>' : ''}`);
+        const el = h('div', 'msg error', `<div class="who">error</div><div class="text">${inline(m.message)}</div>${m.configure ? '<button class="link" data-configure>Connect a model →</button>' : ''}${m.setKey ? '<button class="link" data-setkey>Set API key →</button>' : ''}${m.signIn ? '<button class="link" data-setkey>Sign in with ChatGPT →</button>' : ''}${m.retry ? '<button class="link" data-retry>Try again →</button>' : ''}`);
         messagesEl.appendChild(el);
         setBusy(false); setEmpty(); toBottom(true);
         break;

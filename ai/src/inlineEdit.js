@@ -107,7 +107,10 @@ async function propose(doc, range, instruction, { wholeFile = false } = {}) {
       },
     );
   } catch (e) {
-    if (providers.isAuthError(e)) {
+    if (e.plan) {
+      const pick = await vscode.window.showErrorMessage(`Glazecode: ${e.message}`, ...(e.name === 'SignInNeeded' ? ['Sign in with ChatGPT'] : []));
+      if (pick) vscode.commands.executeCommand('glazecode.signInChatGPT');
+    } else if (providers.isAuthError(e)) {
       const pick = await vscode.window.showErrorMessage(`Your server rejected the request (HTTP ${e.status}): it needs a valid API key.`, 'Set API key');
       if (pick) vscode.commands.executeCommand('glazecode.setApiKey');
     } else if (e.name !== 'AbortError') vscode.window.showErrorMessage(`Glazecode: ${e.message}`);

@@ -67,6 +67,11 @@
         "category": "Glazecode"
       },
       {
+        "command": "glazecode.signInChatGPT",
+        "title": "Sign in with ChatGPT…",
+        "category": "Glazecode"
+      },
+      {
         "command": "glazecode.openChat",
         "title": "Open Chat",
         "category": "Glazecode"
@@ -356,11 +361,13 @@
           "type": "string",
           "enum": [
             "openai",
-            "anthropic"
+            "anthropic",
+            "chatgpt"
           ],
           "enumDescriptions": [
             "OpenAI-compatible API: Ollama, LM Studio, llama.cpp, vLLM, LocalAI, OpenRouter, Groq, Together, OpenAI…",
-            "Anthropic Messages API (or a compatible proxy)"
+            "Anthropic Messages API (or a compatible proxy)",
+            "Your ChatGPT plan, through Sign in with ChatGPT (no API key)"
           ],
           "default": "openai",
           "description": "Which API format your endpoint speaks."

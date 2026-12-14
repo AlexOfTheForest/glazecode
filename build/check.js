@@ -85,6 +85,19 @@ const server = http.createServer((req, res) => {
       res.end('data: [DONE]\n\n');
       return;
     }
+    if (req.url === '/chatgpt/responses') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created' })}\n\n`);
+      for (const t of ['Plan ', 'works']) res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: t })}\n\n`);
+      if (global.planCut) { res.end(); return; }
+      res.end(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: {} })}\n\n`);
+      return;
+    }
+    if (req.url === '/chatgpt-limit/responses') {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } }));
+      return;
+    }
     if (req.url === '/cf/chat/completions') { res.writeHead(502, { 'Content-Type': 'text/html' }); res.end('<!DOCTYPE html><html><head><title>ai.example.test | 502: Bad gateway</title></head><body><div id="cf-wrapper">...</div></body></html>'); return; }
     res.writeHead(404); res.end('{"error":"nope"}');
   });
@@ -126,6 +139,40 @@ const server = http.createServer((req, res) => {
     a === 'Hi there' ? ok('Anthropic-style streaming chat') : bad(`Anthropic chat got "${a}"`);
     const al = seen[seen.length - 1];
     al.headers['x-api-key'] === 'ant-key' && al.body.system === 'sys' ? ok('Anthropic key + system field') : bad('Anthropic headers/body wrong');
+
+    {
+      // ChatGPT plan: Responses API with a bearer token from the sign-in, no temperature or token limit
+      const gpt = require(path.join(ai, 'src', 'chatgpt.js'));
+      const u = new URL(gpt.authorizeUrl({ clientId: 'dynamic_agent_client', hostId: 'urn:uuid:x', redirectUri: 'http://127.0.0.1:1455/auth/callback', challenge: 'c', state: 's', nonce: 'n', register: true }));
+      const q = u.searchParams;
+      u.host === 'auth.openai.com' && q.get('code_challenge_method') === 'S256' && q.get('scope').includes('chatgpt.tokens.use.direct') && q.get('agent_name_hint') === 'Glazecode' && q.get('resource') === 'https://api.openai.com/v1'
+        ? ok('ChatGPT sign-in address has PKCE, the plan scope and the app name') : bad(`authorize url: ${u}`);
+      const keepApi = gpt.API;
+      secretStore.set('glazecode.chatgpt.session', JSON.stringify({ access: 'plan-token-xyz', refresh: 'r', expiresAt: Date.now() + 3600e3, planUsage: true }));
+      settings.apiType = 'chatgpt';
+      settings.baseUrl = gpt.ID;
+      gpt.API = `http://127.0.0.1:${port}/chatgpt`;
+      let fin;
+      const t = await providers.chat({ messages: [{ role: 'system', content: 'note' }, { role: 'user', content: 'hi' }], purpose: 'test', system: 'sys', onFinish: (r) => { fin = r; } });
+      const pl = seen[seen.length - 1];
+      t === 'Plan works' && fin === 'stop' ? ok('ChatGPT plan streaming chat') : bad(`plan chat got "${t}" (${fin})`);
+      pl.headers.authorization === 'Bearer plan-token-xyz' && pl.body.instructions === 'sys' && pl.body.store === false && !('temperature' in pl.body) && !('max_output_tokens' in pl.body) && pl.body.input[0].role === 'developer'
+        ? ok('plan request: bearer token, instructions, store off, no refused options') : bad(`plan request: ${JSON.stringify(pl.body)}`);
+      global.planCut = true;
+      try { await providers.chat({ messages: [{ role: 'user', content: 'hi' }], purpose: 'test' }); bad('cut plan stream not raised'); }
+      catch (e) { e.retryable ? ok('plan stream without response.completed counts as failed') : bad(`cut stream: ${e.message}`); }
+      global.planCut = false;
+      gpt.API = `http://127.0.0.1:${port}/chatgpt-limit`;
+      try { await providers.chat({ messages: [{ role: 'user', content: 'hi' }], purpose: 'test' }); bad('plan limit not raised'); }
+      catch (e) { e.plan && e.status === 429 && /chatgpt\.com\/settings\/usage/.test(e.message) ? ok('plan limit explained with a link to usage') : bad(`plan limit: ${e.message}`); }
+      secretStore.delete('glazecode.chatgpt.session');
+      try { await providers.chat({ messages: [{ role: 'user', content: 'hi' }], purpose: 'test' }); bad('signed-out plan not raised'); }
+      catch (e) { e.name === 'SignInNeeded' && e.plan ? ok('signed out: asks to sign in, not for an API key') : bad(`signed out: ${e.name} ${e.message}`); }
+      gpt.API = keepApi;
+      const leaked = vscodeStub.channel.lines.join('\n').includes('plan-token-xyz');
+      !leaked ? ok('plan token never written to the traffic log') : bad('plan token leaked into the log');
+      settings.apiType = 'anthropic';
+    }
 
     settings.baseUrl = `http://127.0.0.1:${port}/missing`;
     try { await providers.chat({ messages: [{ role: 'user', content: 'x' }], purpose: 'test' }); bad('404 should throw'); }

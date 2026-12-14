@@ -11,6 +11,8 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | You chat, edit, or autocomplete | **The model endpoint you configured**, and nowhere else | Your prompt, the file/selection shown in the chat chips, the system prompt | Don't connect a model / `glazecode.autocomplete.enabled` |
 | Team mode, or an agent with its own model | **The servers you connected and picked for that role** (Settings → Agents) | The same as a chat, sent to that server | Leave the roles on "The model in use" |
 | You use the GitHub panel | `api.github.com` | Your GitHub sign-in, and on Publish/Push the project files listed in the panel (never `.env`, keys, `node_modules` or files in `.gitignore`) | Don't sign in to GitHub |
+| You click **Continue with ChatGPT** | `auth.openai.com` in your browser, then a one-time code back to `127.0.0.1` on your own PC | Sign-in happens on OpenAI's page; Glazecode only gets a token for your plan | Don't sign in |
+| You use your ChatGPT plan as your AI | `api.openai.com/v1/responses` and `auth.openai.com` (to renew the sign-in every hour) | The same as a chat, with `store: false` | Sign out in Settings → AI setup |
 | You pick GitHub Models as your AI | `models.github.ai` | The same as a chat | Pick another provider |
 | The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
 | You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
@@ -23,7 +25,7 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 
 **What is never sent:** telemetry, crash reports, usage analytics, an account ID, or your code to anyone except your own model endpoint. Telemetry is compiled out of VSCodium, and Glazecode sets `enableTelemetry: false` (see `build/patch-app.js`).
 
-**API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this).
+**API keys** are stored in Windows Credential Manager (VS Code `SecretStorage`). They are never written to settings, and they are redacted in the traffic log (`build/check.js` tests this). The same goes for the **ChatGPT sign-in**: its tokens live only in the Credential Manager, the traffic log shows token requests without the codes or tokens, and signing out revokes the sign-in at OpenAI.
 
 ## What Glazecode does on your PC
 

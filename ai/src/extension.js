@@ -52,6 +52,7 @@ function activate(context) {
   reg('glazecode.chatHistory', () => chat.showChats());
   reg('glazecode.openSettings', () => settingsPage.show(context));
   reg('glazecode.setupAI', () => settingsPage.show(context, 'setup'));
+  reg('glazecode.signInChatGPT', () => settingsPage.signInChatGPT(context));
   const firstRun = { prefill: (text) => chat.prefill(text), afterFinish: () => home.maybeShowOnStartup(context) };
   reg('glazecode.github', () => vscode.commands.executeCommand('glazecode.github.focus'));
   reg('glazecode.welcome', () => welcome.show(context, firstRun));

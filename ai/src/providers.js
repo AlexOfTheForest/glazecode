@@ -1,12 +1,14 @@
 // Talks to the user's own model server. Two wire formats cover almost everything:
 //  - "openai":    POST {baseUrl}/chat/completions  (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, ...)
 //  - "anthropic": POST {baseUrl}/messages
+//  - "chatgpt":   POST api.openai.com/v1/responses, paid for by the user's ChatGPT plan (see chatgpt.js)
 // No SDKs, no dependencies: plain fetch, so it's easy to audit.
 const vscode = require('vscode');
 const log = require('./log');
+const chatgpt = require('./chatgpt');
 
 let secrets;
-function init(context) { secrets = context.secrets; }
+function init(context) { secrets = context.secrets; chatgpt.init(context); }
 
 class NotConfiguredError extends Error {
   constructor() { super('No AI model is connected yet. Run "Glazecode: Connect AI Model…".'); this.name = 'NotConfiguredError'; }
@@ -34,6 +36,7 @@ async function storeApiKey(baseUrl, key) {
 }
 
 async function buildHeaders(apiType, baseUrl, extraHeaders = {}, key) {
+  if (apiType === 'chatgpt') return { 'Content-Type': 'application/json', Authorization: `Bearer ${await chatgpt.token()}` };
   if (key === undefined) key = await getApiKey(baseUrl);
   const h = { 'Content-Type': 'application/json' };
   if (apiType === 'anthropic') {
@@ -100,6 +103,7 @@ const reasoningDelta = (j) => {
   return (j.type === 'content_block_delta' && j.delta && j.delta.thinking) || '';
 };
 const anthropicDelta = (j) => (j.type === 'content_block_delta' && j.delta && j.delta.text) || '';
+const responsesDelta = (j) => (j.type === 'response.output_text.delta' && j.delta) || '';
 
 /**
  * Stream a chat completion. Yields text chunks.
@@ -116,7 +120,11 @@ async function* streamChat(opts) {
   const maxTokens = opts.maxTokens || c.maxTokens;
 
   let url, body, extract;
-  if (c.apiType === 'anthropic') {
+  if (c.apiType === 'chatgpt') {
+    url = `${chatgpt.API}/responses`;
+    body = chatgpt.responsesBody({ model, system: opts.system, messages: opts.messages });
+    extract = responsesDelta;
+  } else if (c.apiType === 'anthropic') {
     url = `${c.baseUrl}/messages`;
     body = { model, max_tokens: maxTokens, temperature, stream: true, messages: opts.messages };
     if (opts.system) body.system = opts.system;
@@ -143,11 +151,19 @@ async function* streamChat(opts) {
     try {
       res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
     } catch (e) { throw friendly(e, url); }
-    if (!res.ok) throw await httpError(res, url);
+    if (!res.ok) throw c.apiType === 'chatgpt' ? await chatgpt.explain(res) : await httpError(res, url);
+    let completed = c.apiType !== 'chatgpt';
     for await (const data of sseData(res.body)) {
       if (data === '[DONE]') break;
       let j;
       try { j = JSON.parse(data); } catch { continue; }
+      if (c.apiType === 'chatgpt') {
+        // The Responses API names its events; only response.completed means the answer is whole.
+        if (j.type === 'error' || j.type === 'response.failed') throw chatgpt.errorFrom(0, j.type === 'error' ? j : (j.response || {}));
+        if (j.type === 'response.completed') { completed = true; finish = 'stop'; }
+        if (j.type === 'response.incomplete') { completed = true; finish = 'length'; }
+        if (j.type === 'response.reasoning_summary_text.delta' && !text) { if (!thinking) { thinking = true; yield '<think>'; } yield j.delta || ''; }
+      }
       if (j.error) throw new Error(typeof j.error === 'string' ? j.error : (j.error.message || JSON.stringify(j.error)));
       const fr = (j.choices && j.choices[0] && j.choices[0].finish_reason) || (j.type === 'message_delta' && j.delta && j.delta.stop_reason);
       if (fr) finish = fr === 'max_tokens' ? 'length' : fr;
@@ -156,6 +172,7 @@ async function* streamChat(opts) {
       const d = extract(j);
       if (d) { if (thinking) { thinking = false; yield '</think>\n'; } text += d; yield d; }
     }
+    if (!completed) throw Object.assign(new Error('The connection to ChatGPT ended before the answer was complete.'), { retryable: true });
     outcome = { status: res.status };
     if (opts.onFinish) opts.onFinish(finish);
   } catch (e) {
@@ -201,6 +218,7 @@ async function completeFim({ prompt, suffix, model, signal, maxTokens = 128, sto
 
 /** List models offered by an endpoint (GET {baseUrl}/models). */
 async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHeaders) {
+  if (apiType === 'chatgpt') return chatgpt.listModels();
   baseUrl = baseUrl.replace(/\/+$/, '');
   // GitHub Models lists its models in a catalogue next to the inference address
   const url = baseUrl === 'https://models.github.ai/inference' ? 'https://models.github.ai/catalog/models' : `${baseUrl}/models`;
