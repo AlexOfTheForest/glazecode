@@ -27,6 +27,7 @@ const SAVE_KEY = 'glazecode.chat';
 const MODE_KEY = 'glazecode.chatMode';
 const RECENT_KEY = 'glazecode.recentProjects';
 const FRESH_KEY = 'glazecode.freshChat'; // set before the window reloads into another project
+const LOOKS_KEY = 'glazecode.recentLooks'; // what the last websites looked like, so the next one differs
 const ASK_RULES = [
   'You are in Ask mode: answer questions and explain, but do not change the project.',
   'Never label a code block with a file path, so nothing is written to disk. Show code only as examples.',
@@ -799,6 +800,9 @@ class ChatViewProvider {
       return;
     }
     // Even without a usable brief (server error, odd reply) the site gets a look: parseBrief fills the gaps.
+    // the next site shouldn't look like the last ones
+    const looks = [this.context.globalState.get(LOOKS_KEY)].flat().filter((x) => typeof x === 'string');
+    website.useHistory(looks);
     const brief = website.parseBrief(stripThink(text), sug);
     stats.count('website.started');
     stats.count(`website.kind.${brief.kind}`);
@@ -812,6 +816,7 @@ class ChatViewProvider {
       brief.headline = website.pickHeadline(stripThink(options));
     }
     const list = website.steps(brief);
+    this.context.globalState.update(LOOKS_KEY, [...website.historyOf(brief, list), ...looks].slice(0, 24));
     const vite = this.canRun();
     {
       const root = this.ensureRoot(goal);
@@ -962,7 +967,11 @@ class ChatViewProvider {
       hints: this.hintFiles(),
       repair: (rel, code) => {
         if (!this.websiteWork(snap)) return code;
-        const out = website.repairJsx(rel, code, (p) => !!run.root && fsp.existsSync(path.join(run.root, p)), this.plan && this.plan.web && this.plan.state === 'running' ? this.plan.tones : null);
+        const exists = (p) => !!run.root && fsp.existsSync(path.join(run.root, p));
+        const building = this.plan && this.plan.web && this.plan.state === 'running' ? this.plan : null;
+        let out = website.repairJsx(rel, code, exists, building ? building.tones : null);
+        // the page keeps every part already built, even when the model rewrites App.jsx without one
+        if (building && /(^|\/)src\/App\.jsx$/.test(rel.replace(/\\/g, '/'))) out = website.keepParts(out, building.steps.slice(0, building.index + 1).map((s) => s.kind), exists);
         return cfg.get('agent.creditLink', true) ? website.credit(rel, out) : out;
       },
       post: (msg) => {

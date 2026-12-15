@@ -304,7 +304,7 @@ const server = http.createServer((req, res) => {
       const W = require('../ai/src/website');
       const r = W.repairJsx('src/components/Header.jsx', "import { Phone } from 'lucide-react';\nimport { Link } from 'react-router-dom';\nexport default function Header() {\n  return <Link to=\"#top\"><Phone /><Menu /></Link>;\n}\n");
       /import \{ Phone, Menu \} from 'lucide-react'/.test(r) && /<a href="#top">/.test(r) && !/react-router/.test(r) ? ok('website: missing icon imports added, router links made plain') : bad(`website repair: ${r}`);
-      const app = W.repairJsx('src/App.jsx', "import Hero from './components/Hero';\nimport Team from './components/Team';\nexport default function App() {\n  return (\n    <main>\n      <Hero />\n      <Team />\n    </main>\n  );\n}\n", (p) => p === 'src/components/Hero.jsx');
+      const app = W.repairJsx('src/App.jsx', "import Hero from './components/Hero';\nimport Team from './components/Team';\nexport default function App() {\n  return (\n    <main>\n      <Header />\n      <Hero />\n      <Team />\n    </main>\n  );\n}\n", (p) => p === 'src/components/Hero.jsx');
       /<Hero \/>/.test(app) && !/Team/.test(app) ? ok('website: sections that are not written yet are left out of App.jsx') : bad(`website repair app: ${app}`);
       const main = "import App from './App.jsx';\nimport './index.css';\nrender(<App />);\n";
       W.repairJsx('src/main.jsx', main, () => false) === main ? ok('website: only section imports are ever left out (main.jsx keeps App)') : bad('website repair main.jsx');
@@ -336,7 +336,7 @@ const server = http.createServer((req, res) => {
         const copied = 'Colours: #faf7f8, #2a1f2d, #5b2a4e, #c99b5a, #f1e9ee\nFonts: Epilogue + Literata\nSections: services, about, team, prices, reviews, faq, projects';
         const bakery = W.parseBrief('Name: Bäckerei Graz\nBusiness: Bäckerei in Graz\n' + copied, null);
         const own = W.parseBrief('Business: clinic\n' + copied.replace(/Sections:.*/, 'Sections: team, faq, reviews'), null);
-        bakery.sections.join() === 'prices,about,reviews' && W.steps(bakery)[2].title === 'Menu' && own.sections.includes('team') ? ok('website: a copied section list becomes parts that fit the business (a bakery gets a menu)') : bad(`website sections: ${bakery.sections}`);
+        bakery.sections.join() === 'prices,gallery,about,reviews' && W.steps(bakery)[2].title === 'Menu' && own.sections.includes('team') ? ok('website: a copied section list becomes parts that fit the business (a bakery gets a menu)') : bad(`website sections: ${bakery.sections}`);
       }
       const head = W.repairJsx('src/components/Header.jsx', "const [open, setOpen] = useState(false);\nreturn <nav><a href=\"#about\" className=\"py-3\">About</a><a href=\"#x\" onClick={go}>X</a></nav>;");
       /<a href="#about" className="py-3" onClick=\{\(\) => setOpen\(false\)\}>/.test(head) && /onClick=\{go\}/.test(head) ? ok('website: tapping a link in the phone menu closes it') : bad(`website menu: ${head}`);
@@ -367,6 +367,26 @@ const server = http.createServer((req, res) => {
             ? ok('website: a plain headline gets its last words marked, others are left alone') : bad('markHeadline');
           W.buttonsOnPrimary('<section className="bg-primary"><a className="bg-primary text-on-primary">x</a><div className="bg-surface"><a className="bg-primary text-on-primary">y</a></div></section>') === '<section className="bg-primary"><a className="bg-accent text-on-accent">x</a><div className="bg-surface"><a className="bg-primary text-on-primary">y</a></div></section>'
             ? ok('website: a button on its own colour takes the accent, buttons in light cards keep theirs') : bad('buttonsOnPrimary');
+          {
+            const sc = W.scaffold({ ...warm, signature: 'soft' }, { title: 'Crumb', lang: 'de' });
+            ['Photo', 'Marquee', 'Statement'].every((n) => sc[`src/components/${n}.jsx`]) && /class="skip-link" href="#top">Zum Inhalt springen/.test(sc['index.html']) && /\.photo-empty/.test(sc['src/theme.css']) && /\.statement span/.test(sc['src/theme.css'])
+              ? ok('website: every React site gets the photo frame, moving strip, statement and a skip link') : bad('website kit scaffold');
+            const sec = W.repairJsx('src/components/About.jsx', "import { Camera } from 'lucide-react';\nexport default function About() {\n  return <section id=\"about\"><Photo label=\"The bakers at work\" ratio=\"4/5\" /><img src=\"https://images.unsplash.com/x.jpg\" alt=\"Bread\" className=\"rounded-2xl\" /><p>Open 7:00 - 17:00...</p><Camera /></section>;\n}");
+            const app = W.repairJsx('src/App.jsx', "import { Statement } from './Statement';\nexport default function App() { return <main><Statement text=\"Hi\" /></main>; }");
+            /import Photo from '\.\/Photo\.jsx';/.test(sec) && /<Photo label="Bread" className="rounded-2xl" \/>/.test(sec) && !/<img/.test(sec) && /7:00 – 17:00…/.test(sec) && /import Statement from '\.\/components\/Statement\.jsx';/.test(app)
+              ? ok('website: the ready-made parts get imported, made-up images become photo frames, ranges and … are set properly') : bad(`website kit repairs: ${sec} | ${app}`);
+            W.useHistory([]);
+            const first = W.steps(warm, () => 0);
+            W.useHistory(W.historyOf(warm, first));
+            const next = W.steps(warm, () => 0);
+            W.useHistory([]);
+            first[1].variant !== next[1].variant && /Photo/.test(W.kitHelp('a Photo', true)) && W.kitHelp('plain rows', true) === ''
+              ? ok('website: the next site picks layouts the last one did not use, and steps only explain the parts they use') : bad('website look memory');
+            const lost = "import Header from './components/Header';\nimport Hero from './components/Hero';\nimport Gallery from './components/Gallery';\n\nexport default function App() {\n  return (\n    <main>\n      <Header />\n      <Hero />\n      <Gallery />\n    </main>\n  );\n}\n";
+            const kept = W.keepParts(lost, ['setup', 'hero', 'prices', 'gallery'], () => true);
+            /import Prices from '\.\/components\/Prices';/.test(kept) && /<Hero \/>\n\s*<Prices \/>\n\s*<Gallery \/>/.test(kept) && W.keepParts(kept, ['setup', 'hero', 'prices', 'gallery'], () => true) === kept && W.keepParts(lost, ['setup', 'hero', 'prices'], (p) => !/Prices/.test(p)) === lost.replace('<main>', '<main>') && /\.text-primary[^}]*color: #[0-9a-f]{6};/.test(W.themeCss({ ...warm, colours: { ...warm.colours, primary: '#e9b458', background: '#fff8e7', surface: '#fff1e0', text: '#332d26' } }))
+              ? ok('website: a part the model dropped from the page comes back in its place, and light brand colours stay readable as text') : bad(`website keep parts: ${kept}`);
+          }
           {
             const row = W.repairJsx('src/components/Prices.jsx', '<div className="flex items-center justify-between"><span className="flex-1">Bread</span><span className="border-b border-dotted border-line mx-3"></span><span>$3</span></div>');
             /<span>Bread<\/span><span className="flex-1 border-b border-dotted/.test(row) && /items-baseline/.test(row)

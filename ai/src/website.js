@@ -68,7 +68,7 @@ main > section.bg-primary h2:first-of-type::before { color: inherit; opacity: .7
     theme: '  --radius-lg: 1rem;\n  --radius-xl: 1.5rem;\n  --radius-2xl: 2rem;\n  --radius-3xl: 2.5rem;',
     css: `main > section:not(#top) h2:first-of-type::after { content: ''; display: block; width: 2.75rem; height: .375rem; border-radius: 999px; background: var(--color-accent); margin-top: 1.1rem; }
 main > section .text-center h2::after, main > section h2.text-center::after { margin-inline: auto; }
-#top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) { border-radius: 999px 999px 2rem 2rem; }`,
+#top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)), #top .photo:not(.grid > .photo) { border-radius: 999px 999px 2rem 2rem; }`,
   },
   graphic: {
     match: /bold|graphic|loud|confident|sport|industrial/i,
@@ -85,9 +85,80 @@ main > section .text-center h2::after, main > section h2.text-center::after { ma
     css: `main > section.bg-surface { background-image: radial-gradient(color-mix(in srgb, var(--color-ink) 10%, transparent) 1px, transparent 1.5px); background-size: 22px 22px; }`,
   },
 };
+// What the last sites used, so the next one looks different (signatures and layouts; set by the chat)
+let recent = new Set();
+function useHistory(list) { recent = new Set(Array.isArray(list) ? list : []); }
+const lookKey = (v) => String(v).slice(0, 48);
+/** The ones not used lately, unless that leaves nothing. */
+const fresh = (list) => { const f = list.filter((x) => !recent.has(lookKey(x))); return f.length ? f : list; };
+/** What this site used, to remember for the next one. */
+function historyOf(brief, list) { return [brief.signature, ...list.filter((x) => x.variant && x.kind !== 'prices').map((x) => x.variant)].filter(Boolean).map(lookKey); }
 const signatureFor = (mood, rnd = Math.random) => {
   const fit = Object.keys(SIGNATURES).filter((k) => SIGNATURES[k].match.test(mood || ''));
-  return fit.length ? one(fit, rnd) : one(Object.keys(SIGNATURES), rnd);
+  return fit.length ? one(fresh(fit), rnd) : one(fresh(Object.keys(SIGNATURES)), rnd);
+};
+
+// Ready-made parts every React site gets. They carry the details a small model gets wrong (a photo frame that looks
+// designed, a moving strip, a sentence that lights up word by word), so the model only places them.
+const KIT = {
+  'src/components/Photo.jsx': `// A place for a real photo. Until there is one, a frame in the site's colours says which picture belongs here.
+// To use your own: put the file in public/ and add src, e.g. <Photo src="/shop.jpg" label="The shop from the street" />
+export default function Photo({ src, label = '', ratio = '4/3', className = '' }) {
+  const aspect = ratio === 'auto' ? undefined : String(ratio).replace(':', '/');
+  if (src) {
+    return <img src={src} alt={label} loading="lazy" className={'photo ' + className} style={{ aspectRatio: aspect }} />;
+  }
+  return (
+    <figure className={'photo photo-empty ' + className} style={{ aspectRatio: aspect }} role="img" aria-label={label}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+        <circle cx="12" cy="13" r="3" />
+      </svg>
+      {label && <figcaption>{label}</figcaption>}
+    </figure>
+  );
+}
+`,
+  'src/components/Marquee.jsx': `// A strip of words that slowly moves sideways. It stands still for people who turn motion off.
+export default function Marquee({ items = [], className = '' }) {
+  if (!items.length) return null;
+  const row = [...items, ...items];
+  return (
+    <div className={'marquee ' + className} aria-hidden="true">
+      <div className="marquee-track">
+        {row.map((item, i) => <span key={i}>{item}</span>)}
+      </div>
+    </div>
+  );
+}
+`,
+  'src/components/Statement.jsx': `// One big sentence. As it scrolls into view its words light up one after another.
+export default function Statement({ text = '', className = '' }) {
+  const words = String(text).split(/\\s+/).filter(Boolean);
+  return (
+    <p className={'statement ' + className}>
+      {words.map((word, i) => (
+        <span key={i} style={{ '--i': i, '--n': words.length }}>{word} </span>
+      ))}
+    </p>
+  );
+}
+`,
+};
+const KIT_PARTS = Object.keys(KIT).map((p) => p.match(/(\w+)\.jsx$/)[1]);
+const KIT_HELP = {
+  Photo: {
+    vite: "Photos: there are no real photos yet. Glazecode made a placeholder that looks designed and tells the owner which picture goes where: import Photo from './Photo.jsx'; then <Photo label=\"what this one picture shows, specific to this business, in the language of the site\" ratio=\"4/5\" className=\"rounded-2xl\" />. ratio is \"4/5\" (tall), \"1/1\", \"4/3\", \"16/9\", \"21/9\", or \"auto\" to fill a grid cell (then add h-full to className). Every Photo on the page shows a different picture. Never use <img>.",
+    cdn: 'Photos: there are no real photos yet, so where one belongs put a designed placeholder: <figure class="photo photo-empty rounded-2xl" style="aspect-ratio: 4/5" role="img" aria-label="what the photo shows"><i data-lucide="camera"></i><figcaption>what this one picture shows, specific to this business</figcaption></figure>. Every one shows a different picture. Never use <img>.',
+  },
+  Marquee: {
+    vite: "Moving strip: import Marquee from './Marquee.jsx'; then <Marquee items={['…', '…']} /> with 6 short things this business makes or does (one to three words each, in the language of the site).",
+    cdn: 'Moving strip: <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>…</span> … (6 short things this business makes or does, one to three words each, then the same 6 again)</div></div>.',
+  },
+  Statement: {
+    vite: "Statement: import Statement from './Statement.jsx'; then <Statement text=\"…\" />: one or two sentences set very large that light up word by word as they scroll into view. Plain text, no HTML inside.",
+    cdn: 'Statement: <p class="statement">one or two sentences set very large</p>.',
+  },
 };
 
 // What each section is about. Variants are different good layouts; one is picked per site.
@@ -96,9 +167,11 @@ const SECTIONS = {
     title: 'Hero with the headline and the main action',
     // the first screen has one message and one action; no boxes, badges or cards in it
     variants: [
-      'A split hero: on one side the headline (h1), one sentence on what the business offers and for whom, a primary button for the main action and a secondary text link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). On the other side a tall rounded-lg panel in the surface colour with one large lucide icon of the most typical thing of this business in the middle (size={160} strokeWidth={1.25}, text-primary). Side by side on desktop, stacked on phones.',
+      'A split hero: on one side the headline (h1), one sentence on what the business offers and for whom, a primary button for the main action and a secondary text link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). On the other side a Photo of the most typical scene of this business (ratio="4/5", className="rounded-[2rem]"). Side by side on desktop, stacked on phones.',
       'A typographic hero: a very large headline (h1) across the full width, below it one sentence, the primary button and a secondary link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). Behind it a calm band in the surface colour; on wide screens one very large lucide icon of the business (size={320} strokeWidth={0.75}) sits faintly at the right edge (text-primary opacity-10, aria-hidden).',
       'A panel hero: a big rounded panel in the primary colour with light text: headline (h1), one sentence and two buttons. Under the panel one quiet line of facts in text-muted (opening hours · where · phone as a tel: link).',
+      'A collage hero: on one side the headline (h1), one sentence on what the business offers and for whom, the primary button and a secondary text link, then one quiet line of facts in text-muted. On the other side three different Photos in a grid (grid grid-cols-2 gap-4): a tall one spanning two rows (ratio="auto", className="row-span-2 h-full rounded-2xl") and two square ones (ratio="1/1", className="rounded-2xl"). Side by side on desktop, stacked on phones.',
+      'A wide photo hero: on wide screens two columns, the headline (h1) very large on the left and on the right, aligned to its bottom, one sentence, the primary button and a text link. Under both, a wide Photo across the whole container (ratio="21/9", className="mt-12 rounded-[2rem]") of this business at its best moment.',
       'An editorial hero: a small uppercase label (text-sm tracking-[0.2em]) saying what and where, then the headline (h1) very large across two lines. On wide screens a narrow column to its right holds one sentence, the primary button and a text link. Under it all, a thin border-line rule and a row of three short facts, each a word or number in font-head text-3xl with a small label in text-muted under it (for example since when, where, opening hours).',
     ],
   },
@@ -108,6 +181,7 @@ const SECTIONS = {
       'A grid of 4-6 services. Each: a small inline SVG line icon that fits the service, the name (h3) and one useful sentence. Not all cards the same: the first one spans two columns and has a little more text. Cards use the surface colour and a thin line border, no heavy shadows.',
       'Services as rows: each row has the service name on the left (h3), one or two sentences in the middle and a short detail on the right (how long it takes, or who it is for). Rows are separated by thin lines; a heading and a short intro sit above. 4-6 services.',
       'Two columns: on the left the section heading and a short paragraph that stays in view while scrolling (position: sticky); on the right a list of 4-6 services, each with an inline SVG icon, name (h3) and one sentence.',
+      'A bento grid of 4-5 services: on wide screens 3 columns; the first card spans two columns and two rows and has a Photo at its top (ratio="16/9", className="rounded-xl") above its name (h3) and two sentences; the other cards have an inline SVG icon, the name (h3) and one sentence. Cards are rounded-2xl with no shadows, in the surface colour (on a surface section, bg-bg).',
       'Services as a numbered list: each row starts with a big number (01, 02, …) in font-head text-4xl text-primary, then the service name (h3) and one or two sentences. Rows are separated by thin border-line lines and sit in two columns on wide screens. 4-6 services.',
     ],
   },
@@ -116,6 +190,8 @@ const SECTIONS = {
     variants: [
       'Split: on one side 2 short paragraphs about the business: who runs it, since when and what makes it different; on the other a short list of plain facts (no cards, no icons) (for example since when, languages spoken, parking, accessibility). Facts that you made up are marked as examples.',
       'A large statement sentence in the heading font, then 2-3 short paragraphs in two columns below it, and a simple signature line with the owner\'s name and role (marked as an example).',
+      'Split with a photo: on one side a Photo of the people at work (ratio="4/5", className="rounded-[2rem]"); on the other the section heading, 2 short paragraphs about who runs it, since when and what makes it different, and a signature line with the owner\'s name and role (marked as an example).',
+      'The story as one big statement: a Statement of one or two sentences (at most 24 words) saying what this place is about, then under it two short paragraphs side by side and a wide Photo of the place (ratio="16/9", className="mt-12 rounded-2xl").',
       'The story in numbers: a row of three facts, each a big word or number in font-head text-5xl text-primary with a short label under it (for example the year it opened, what is made by hand each day, how many people work there; marked as examples), then two short paragraphs about the people and what makes the place different.',
     ],
   },
@@ -123,6 +199,7 @@ const SECTIONS = {
     title: 'Team',
     variants: [
       '3-4 people. Each: a round avatar with the initials (no photos), name, role and one sentence. Names are clearly example names.',
+      '3-4 people as portraits: each a Photo (ratio="4/5", className="rounded-2xl", the label naming who it shows at work), then the name (h3), the role and one sentence. Names are realistic example names for the country of the business, marked as examples.',
       'A short intro on the left and the people as a list on the right: initials avatar, name, role, one line about their focus. Names are clearly example names.',
     ],
   },
@@ -149,21 +226,30 @@ const SECTIONS = {
     title: 'Work',
     variants: [
       '3-4 examples of work as cards. Instead of photos, each card has a colour block made with CSS in the palette, with the project name, what was done and the result in one sentence.',
+      '3-4 examples of work, each a Photo (ratio="4/3", className="rounded-2xl") with the project name (h3) and one sentence on what was done and the result under it. On wide screens two columns, the first one spanning both (ratio="21/9").',
+    ],
+  },
+  gallery: {
+    title: 'Gallery',
+    variants: [
+      'A gallery of 5 different Photos in a bento grid (grid grid-cols-2 md:grid-cols-4 gap-4 auto-rows-[11rem] md:auto-rows-[15rem]): the first spans two columns and two rows; every Photo has ratio="auto" and className="h-full rounded-2xl". A heading and one sentence above it.',
+      'A gallery as a strip you can swipe: a heading and one sentence, then a row of 6 different Photos (ratio="3/4", className="w-64 md:w-80 shrink-0 snap-start rounded-2xl") in a flex gap-4 overflow-x-auto snap-x snap-mandatory row.',
     ],
   },
   contact: {
     title: 'Contact section and footer',
     variants: [
+      'First a closing Statement (at most 16 words) in the voice of this business, inviting people to come by or get in touch. Then contact as a split section: on one side the address, phone, e-mail (marked as examples) and the opening hours as a small table; on the other a form with labelled fields (name, phone or e-mail, message) and a submit button that shows a thank-you message without reloading. Then the footer: business name with one line about it, the section links in a column or a wrapping row, and © YEAR on its own line. Check that the whole page works on phones.',
       'Contact as a split section: on one side the address, phone, e-mail (marked as examples) and the opening hours as a small table; on the other a form with labelled fields (name, phone or e-mail, message) and a submit button that shows a thank-you message without reloading. Then the footer: business name with one line about it, the section links in a column or a wrapping row, and © YEAR on its own line. Check that the whole page works on phones.',
     ],
   },
 };
-const MIDDLE = ['services', 'about', 'team', 'prices', 'reviews', 'faq', 'projects'];
-const ALIASES = { service: 'services', treatments: 'services', offer: 'services', menu: 'prices', pricing: 'prices', price: 'prices', 'about us': 'about', story: 'about', doctors: 'team', staff: 'team', people: 'team', testimonials: 'reviews', review: 'reviews', questions: 'faq', faqs: 'faq', portfolio: 'projects', work: 'projects', gallery: 'projects' };
+const MIDDLE = ['services', 'about', 'team', 'prices', 'reviews', 'faq', 'projects', 'gallery'];
+const ALIASES = { service: 'services', treatments: 'services', offer: 'services', menu: 'prices', pricing: 'prices', price: 'prices', 'about us': 'about', story: 'about', doctors: 'team', staff: 'team', people: 'team', testimonials: 'reviews', review: 'reviews', questions: 'faq', faqs: 'faq', portfolio: 'projects', work: 'projects', photos: 'gallery', pictures: 'gallery' };
 
 // What kind of business, for the parts of the page that fit it (not for how it looks)
 const KINDS = [
-  ['food', /bak|bäck|brot|bread|pek[aá]r|caf[eé]|kaffee|coffee|kaviar|restaur|bistro|pizz|bar\b|konditor|cukr[aá]r|cake|kuchen|food|jedl/i, ['prices', 'about', 'reviews']],
+  ['food', /bak|bäck|brot|bread|pek[aá]r|caf[eé]|kaffee|coffee|kaviar|restaur|bistro|pizz|bar\b|konditor|cukr[aá]r|cake|kuchen|food|jedl/i, ['prices', 'gallery', 'about', 'reviews']],
   ['health', /clinic|klinik|doctor|arzt|ärzt|lekár|lékař|ambulan|dental|zub|praxis|physio|therap|medic|health|gesund|zdrav/i, ['services', 'team', 'prices', 'faq']],
   ['work', /photo|fot|design|artist|künstler|portfolio|architect|archit|studio|wedding|hochzeit|svadb/i, ['projects', 'about', 'reviews']],
   ['shop', /\b(e-?shop|shop|store|obchod\w*|predaj\w*|laden|geschäft|sklep\w*|boutique|zoo\w*|zverimex\w*|pet ?shop|tierhandlung|tierladen)\b/i, ['prices', 'about', 'reviews', 'faq']],
@@ -201,7 +287,7 @@ Fonts: <heading font> + <body font> (both from Google Fonts)
 Headline: the hero heading, specific to this business, at most 8 words
 Sections: 3 to 5 of: ${MIDDLE.join(', ')} (in the order they appear; hero comes first and contact last on their own)
 ${lang && lang !== 'English' ? `Write Name, Business and Headline in ${lang}, the language of the website; everything else in English.\n` : ''}
-Make it fit this business and feel designed, not generic. For variety, lean towards a "${moods[0]}" or "${moods[1]}" mood if it suits.
+Make it fit this business and feel designed, not generic. Take the look from this business's own world: the materials, tools and colours of what it makes, and the words its customers use. Unless this business really calls for it, avoid the looks every generated page has: cream with terracotta, near-black with one bright accent, the same rounded card everywhere. Before you answer, check whether this brief would fit any other business of the same kind, and change what is generic. For variety, lean towards a "${moods[0]}" or "${moods[1]}" mood if it suits.
 Palettes you can take or adapt (background, text, primary, accent, surface):
 ${palettes.map((p) => `- ${p[0]}: ${p.slice(1).join(', ')}`).join('\n')}
 Font pairs that would work: ${fonts.map((f) => f.join(' + ')).join('; ')}. Never Inter, Roboto, Arial, Open Sans, Lato, Poppins, Montserrat or Space Grotesk.
@@ -273,8 +359,11 @@ function steps(brief, rnd = Math.random) {
   for (const k of ['hero', ...brief.sections, 'contact']) {
     const menu = k === 'prices' && brief.kind === 'food';
     const shop = k === 'prices' && brief.kind === 'shop';
-    out.push({ kind: k, title: menu ? 'Menu' : shop ? 'Products' : SECTIONS[k].title, variant: menu ? MENU : shop ? PRODUCTS : one(SECTIONS[k].variants, rnd) });
+    out.push({ kind: k, title: menu ? 'Menu' : shop ? 'Products' : SECTIONS[k].title, variant: menu ? MENU : shop ? PRODUCTS : one(fresh(SECTIONS[k].variants), rnd) });
   }
+  // half the heroes end in a slowly moving strip of what the business does (not the panel hero: it has its own frame)
+  const hero = out[1];
+  if (hero && !/panel in the primary colour/.test(hero.variant) && rnd() < 0.5) hero.variant += ' At the very bottom of the hero section, outside its container div, a Marquee.';
   rhythm(out.slice(1), rnd);
   return out;
 }
@@ -332,7 +421,7 @@ const kebab = (n) => n.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
 const SERIF = /serif|garamond|caslon|playfair|lora|newsreader|literata|spectral|petrona|crimson|fraunces|gloock|young serif|zilla|baskerville|merriweather/i;
 const rgb = (hex) => { let h = hex.replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
-const hex = (c) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+const hex = (c) => `#${c.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`;
 function lum(h) {
   const [r, g, b] = rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -360,6 +449,10 @@ function readable(c, notes = []) {
 function themeCss(brief) {
   const c = brief.colours;
   const sig = SIGNATURES[brief.signature];
+  const dark = lum(c.background) < 0.179;
+  // a light brand colour as text on the page (prices, names, links) is too faint: that text gets a deeper shade of it
+  const deeper = (h) => { let x = h; for (let i = 1; i <= 10 && Math.min(contrast(x, c.background), contrast(x, c.surface)) < 4.5; i++) x = mix(h, c.text, i / 10); return x; };
+  const inkFor = ['primary', 'accent'].filter((k) => Math.min(contrast(c[k], c.background), contrast(c[k], c.surface)) < 4.5);
   const stack = (f) => `'${f}', ${SERIF.test(f) ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
   return `/* Colours and fonts from the design brief, as Tailwind theme values (bg-primary, font-head, …). */
 @theme {
@@ -398,6 +491,7 @@ ${sig ? `${sig.theme}\n` : ''}}
   a, button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   button, input[type="submit"] { min-height: 44px; }
   a, button, input, textarea, select { transition: color .15s, background-color .15s, border-color .15s, box-shadow .15s, transform .15s; }
+  a, button, input, textarea, select { transition-timing-function: cubic-bezier(.23, 1, .32, 1); }
   input, textarea, select { width: 100%; border: 1px solid var(--color-line); border-radius: .5rem; background: var(--color-bg); color: var(--color-ink); padding: .65rem .85rem; font: inherit; font-size: 1rem; }
   textarea { min-height: 7rem; }
   input[type="checkbox"], input[type="radio"] { width: auto; }
@@ -415,8 +509,56 @@ h1 em, h2 em { font-style: inherit; padding-inline: .06em; background: linear-gr
 #top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) { display: grid; place-items: center; min-height: 20rem; }
 #top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) svg { width: clamp(7rem, 16vw, 15rem); height: auto; color: var(--color-primary); stroke-width: 1.25; }
 [class*="justify-between"], table { font-variant-numeric: tabular-nums; }
-a[class*="bg-primary"]:hover, button[class*="bg-primary"]:hover, a[class*="bg-accent"]:hover, button[class*="bg-accent"]:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -14px color-mix(in srgb, var(--color-ink) 60%, transparent); }
+@media (hover: hover) {
+  a[class*="bg-primary"]:hover, button[class*="bg-primary"]:hover, a[class*="bg-accent"]:hover, button[class*="bg-accent"]:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -14px color-mix(in srgb, var(--color-ink) 60%, transparent); }
+  a[class*="rounded"][class*="bg-surface"]:hover, a[class*="rounded"][class*="border"]:hover { transform: translateY(-2px); }
+}
 a:active, button:active { transform: scale(.98); }
+${dark ? 'html { color-scheme: dark; }\n' : ''}
+${inkFor.map((k) => `.text-${k}, .hover\\:text-${k}:hover { color: ${deeper(c[k])}; }\n`).join('')}/* the link keyboard users get first */
+.skip-link { position: absolute; left: 1rem; top: -5rem; z-index: 100; padding: .75rem 1.1rem; border-radius: .6rem; background: var(--color-ink); color: var(--color-bg); font-weight: 600; }
+.skip-link:focus { top: 1rem; }
+
+/* a photo, or the frame that waits for one: the site's colours, a camera, and what picture belongs here */
+.photo { display: block; width: 100%; margin: 0; object-fit: cover; border-radius: 1.25rem; }
+.photo { max-height: min(85vh, 46rem); }
+/* five photos in a grid become a mosaic: the first one big, the rest around it, no tile left alone */
+.grid:has(> .photo:nth-child(5):last-child):not(:has(> :not(.photo))) > .photo { grid-column: auto; grid-row: auto; }
+.grid:has(> .photo:nth-child(5):last-child):not(:has(> :not(.photo))) > .photo:first-child { grid-column: span 2; }
+@media (min-width: 768px) {
+  .grid:has(> .photo:nth-child(5):last-child):not(:has(> :not(.photo))) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grid:has(> .photo:nth-child(5):last-child):not(:has(> :not(.photo))) > .photo:first-child { grid-row: span 2; }
+  .grid:has(> .photo:nth-child(6):last-child):not(:has(> :not(.photo))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.photo-empty { position: relative; overflow: hidden; display: grid; place-content: center; justify-items: center; gap: .85rem; padding: 1.5rem; text-align: center;
+  color: color-mix(in srgb, var(--color-ink) 62%, transparent);
+  background: radial-gradient(120% 90% at 15% 0%, color-mix(in srgb, var(--color-accent) 24%, transparent), transparent 62%),
+    radial-gradient(100% 80% at 100% 100%, color-mix(in srgb, var(--color-primary) 22%, transparent), transparent 66%), var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-line); }
+.photo-empty::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-ink) 6%, transparent) 0 1px, transparent 1px 14px); }
+.photo-empty > * { position: relative; }
+.photo-empty svg { width: 2.25rem; height: 2.25rem; opacity: .75; }
+.photo-empty figcaption { max-width: 28ch; font-size: .9rem; line-height: 1.45; text-wrap: balance; }
+.bg-primary .photo-empty, .bg-ink .photo-empty { color: color-mix(in srgb, var(--color-ink) 62%, transparent); }
+
+/* a strip of words that moves slowly; it stops under the pointer and for people who turn motion off */
+.marquee { overflow: hidden; padding-block: 1.4rem; border-block: 1px solid var(--color-line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+.bg-primary .marquee, .bg-ink .marquee { border-color: color-mix(in srgb, currentColor 22%, transparent); }
+.marquee-track { display: flex; width: max-content; font-family: var(--font-head); font-size: clamp(1.5rem, 3vw, 2.25rem); line-height: 1.2; white-space: nowrap; animation: marquee 50s linear infinite; }
+.marquee-track span { display: inline-flex; align-items: center; gap: 3rem; padding-inline-end: 3rem; }
+.marquee-track span::after { content: ''; width: .4em; height: .4em; border-radius: 50%; background: var(--color-accent); }
+.marquee:hover .marquee-track { animation-play-state: paused; }
+@keyframes marquee { to { transform: translateX(-50%); } }
+
+/* one sentence set large; its words light up one after another as it scrolls in */
+.statement { max-width: 22ch; font-family: var(--font-head); font-size: clamp(2.1rem, 4.6vw, 3.75rem); line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; }
+.text-center .statement, .statement.text-center { margin-inline: auto; }
+
+/* a row you can swipe sideways keeps its scrollbar out of the way */
+[class*="snap-x"] { scrollbar-width: none; }
+[class*="snap-x"]::-webkit-scrollbar { display: none; }
+
 ${sig ? `
 /* this site's style: ${brief.signature} */
 ${sig.css}
@@ -427,6 +569,14 @@ ${sig.css}
   #top h1 { animation: rise .7s cubic-bezier(.2, .7, .2, 1) both; }
   #top h1 ~ p, #top h1 + * { animation: rise .7s .1s cubic-bezier(.2, .7, .2, 1) both; }
   #top a, #top button { animation: rise .7s .2s cubic-bezier(.2, .7, .2, 1) both; }
+}
+@media (prefers-reduced-motion: reduce) { .marquee-track { animation: none; } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes word-in { from { opacity: .2; } }
+    .statement { view-timeline: --statement block; }
+    .statement span { animation: word-in linear both; animation-timeline: --statement; animation-range: cover calc(12% + var(--i) / var(--n) * 28%) cover calc(16% + var(--i) / var(--n) * 28%); }
+  }
 }
 /* the other sections ease in as they scroll into view (browsers without scroll timelines just show them) */
 @supports (animation-timeline: view()) {
@@ -443,6 +593,8 @@ const HEADER_SCALE = 'Sizes: the header is slim (py-4): business name font-head 
 const SCALE = 'Sizes: container max-w-6xl mx-auto px-6; the <section> element itself gets py-24 md:py-32 (once: blocks inside it use gap or mt-12, never py-24); h1 font-head text-5xl md:text-7xl leading-[1.05] tracking-tight; h2 font-head text-4xl md:text-5xl leading-tight; body text text-lg leading-relaxed; buttons rounded-full or rounded-lg (pick one for the whole site) with px-6 py-3, a hover state and a visible focus ring.';
 
 const LANGS = { english: 'English', slovak: 'Slovak', czech: 'Czech', german: 'German', polish: 'Polish', hungarian: 'Hungarian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', russian: 'Russian', slovensky: 'Slovak', slovenčin: 'Slovak', česk: 'Czech', deutsch: 'German' };
+// the link keyboard users get first, straight past the header
+const SKIP = { en: 'Skip to content', sk: 'Preskočiť na obsah', cs: 'Přeskočit na obsah', de: 'Zum Inhalt springen', pl: 'Przejdź do treści', hu: 'Ugrás a tartalomhoz', fr: 'Aller au contenu', es: 'Saltar al contenido', it: 'Vai al contenuto', uk: 'Перейти до вмісту', ru: 'Перейти к содержимому' };
 const LANG_CODE = { English: 'en', Slovak: 'sk', Czech: 'cs', German: 'de', Polish: 'pl', Hungarian: 'hu', French: 'fr', Spanish: 'es', Italian: 'it', Ukrainian: 'uk', Russian: 'ru' };
 /** The site's language: one the user names ("in German"), else the one they wrote in. */
 function language(goal) {
@@ -534,9 +686,15 @@ ${what}
 ${files}
 ${THEME_HELP}
 ${s.kind === 'setup' ? HEADER_SCALE : SCALE}
-${icons} Only these icons exist: ${(vite ? [...ic, ...ICONS.filter((n) => !ic.includes(n))] : [...ic, ...ICONS.filter((n) => !ic.includes(n))].map(kebab)).join(', ')}. Pick ones that fit a ${brief.kind === 'other' ? 'business like this' : { food: 'bakery or café', health: 'medical practice', work: 'creative studio', trade: 'craft business', shop: 'shop' }[brief.kind] || 'business like this'}.
+${kitHelp(s.variant, vite)}${icons} Only these icons exist: ${(vite ? [...ic, ...ICONS.filter((n) => !ic.includes(n))] : [...ic, ...ICONS.filter((n) => !ic.includes(n))].map(kebab)).join(', ')}. Pick ones that fit a ${brief.kind === 'other' ? 'business like this' : { food: 'bakery or café', health: 'medical practice', work: 'creative studio', trade: 'craft business', shop: 'shop' }[brief.kind] || 'business like this'}.
 The main action of this site: ${KIND_ACTION[brief.kind] || KIND_ACTION.other}.
-Write real, specific text for this business, all of it in ${language(goal)}, with prices in the local currency. No heading is a greeting ("Welcome to …"). Each section says something the others don't: About is the story and the people, not another list of services. Don't promise things the brief doesn't say (24/7 support, emergency service, free delivery). No emojis as icons. Cards only for repeated items (products, people, quotes), never a card inside a card, and no boxes, badges or cards in the hero. Form fields have their label above them and the right type and autocomplete (email, tel, name); the form handles onSubmit with e.preventDefault() and then shows a thank-you message (role="status") instead of the form; the submit button names what happens. Phone numbers are tel: links, emails mailto: links, and every button leads somewhere (the main action goes to #contact). Reply with one short sentence, then the COMPLETE content of every file, each in a code block labelled with its path.${i === list.length - 1 ? ' This is the last step: make sure the whole page works on phones too.' : ''}`;
+Write real, specific text for this business, all of it in ${language(goal)}, with prices in the local currency. No heading is a greeting ("Welcome to …"). Headings are in sentence case and name what the section is about. Example people get realistic first names for the country of the business (never John Doe, Jane Smith or Max Mustermann) and example prices look like real prices. No exclamation marks. Keep the boldness of this section in one place and the rest calm; leave out any decoration that doesn't help. Each section says something the others don't: About is the story and the people, not another list of services. Don't promise things the brief doesn't say (24/7 support, emergency service, free delivery). No emojis as icons. Cards only for repeated items (products, people, quotes), never a card inside a card, and no boxes, badges or cards in the hero. Form fields have their label above them and the right type and autocomplete (email, tel, name); the form handles onSubmit with e.preventDefault() and then shows a thank-you message (role="status") instead of the form; the submit button names what happens. Phone numbers are tel: links, emails mailto: links, and every button leads somewhere (the main action goes to #contact). Reply with one short sentence, then the COMPLETE content of every file, each in a code block labelled with its path.${i === list.length - 1 ? ' This is the last step: make sure the whole page works on phones too.' : ''}`;
+}
+
+/** How to use the ready-made parts this step's layout asks for (nothing for the others, to keep the prompt short). */
+function kitHelp(variant, vite = true) {
+  const used = KIT_PARTS.filter((n) => new RegExp(`\\b${n}s?\\b`).test(variant || ''));
+  return used.length ? `${used.map((n) => KIT_HELP[n][vite ? 'vite' : 'cdn']).join('\n')}\n` : '';
 }
 
 function fontsUrl(brief) {
@@ -572,6 +730,7 @@ ${theme}
     </style>
   </head>
   <body>
+    <a class="skip-link" href="#top">${SKIP[lang] || SKIP.en}</a>
     <main></main>
     <script src="https://unpkg.com/lucide@${LUCIDE}/dist/umd/lucide.min.js"></script>
     <script src="script.js"></script>
@@ -601,6 +760,7 @@ ${theme}
 ${headLinks}
   </head>
   <body>
+    <a class="skip-link" href="#top">${SKIP[lang] || SKIP.en}</a>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
@@ -610,6 +770,7 @@ ${headLinks}
     'src/index.css': '@import "tailwindcss";\n@import "./theme.css";\n',
     'src/theme.css': themeCss(brief),
     'src/App.jsx': 'export default function App() {\n  return <main />;\n}\n',
+    ...KIT,
   };
 }
 
@@ -671,6 +832,56 @@ function buttonsOnPrimary(code) {
     return `<${tag}${mid}className="${/text-on-accent/.test(c) ? c : `${c} text-on-accent`}"`;
   });
   return inner.replace(/\u0000(\d+)\u0000/g, (m, n) => keep[Number(n)]);
+}
+
+/** The ready-made parts (Photo, Marquee, Statement): imported once, as default imports, from the right folder. */
+function kitImports(rel, code) {
+  if (!/\.jsx$/i.test(rel) || /(Photo|Marquee|Statement)\.jsx$/i.test(rel)) return code;
+  const inComponents = /(^|\/)components\//.test(rel.replace(/\\/g, '/'));
+  let out = code;
+  for (const n of KIT_PARTS) {
+    const from = inComponents ? `./${n}.jsx` : `./components/${n}.jsx`;
+    // a named import, or one from the wrong folder
+    out = out.replace(new RegExp(`import\\s*\\{\\s*${n}\\s*\\}\\s*from\\s*['"][^'"]*['"];?`), `import ${n} from '${from}';`)
+      .replace(new RegExp(`(import\\s+${n}\\s+from\\s*)['"][^'"]*['"]`), `$1'${from}'`);
+    if (new RegExp(`<${n}\\b`).test(out) && !new RegExp(`import\\s+${n}\\b`).test(out)) {
+      const imports = [...out.matchAll(/^import .*$/gm)];
+      const at = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].length + 1 : 0;
+      out = `${out.slice(0, at)}import ${n} from '${from}';\n${out.slice(at)}`;
+    }
+  }
+  return out;
+}
+
+/**
+ * App.jsx renders every part already built, in the order of the plan. Small models rewriting App.jsx sometimes
+ * drop one (the menu disappears from the page although its file is there).
+ */
+function keepParts(code, kinds, exists = () => true) {
+  const names = [];
+  for (const k of kinds) {
+    if (k === 'setup') names.push('Header');
+    else names.push(pascal(k));
+    if (k === 'contact') names.push('Footer');
+  }
+  let out = code;
+  const style = (out.match(/from\s*['"]\.\/components\/\w+(\.jsx)?['"]/) || [])[1] || '';
+  names.forEach((n, i) => {
+    if (new RegExp(`<${n}\\b`).test(out) || !exists(`src/components/${n}.jsx`)) return;
+    if (!new RegExp(`import\\s+${n}\\b`).test(out)) {
+      const imports = [...out.matchAll(/^import .*$/gm)];
+      const at = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].length + 1 : 0;
+      out = `${out.slice(0, at)}import ${n} from './components/${n}${style}';\n${out.slice(at)}`;
+    }
+    // after the closest earlier part on the page, else before the closest later one, else at the end of <main>
+    const before = names.slice(0, i).reverse().find((m) => new RegExp(`<${m}\\b[^>]*/>`).test(out));
+    const after = names.slice(i + 1).find((m) => new RegExp(`<${m}\\b[^>]*/>`).test(out));
+    if (n === 'Footer' && /<\/main>/.test(out)) out = out.replace(/([ \t]*)<\/main>/, (m, ind) => `${m}\n${ind}<Footer />`);
+    else if (before && n !== 'Footer') out = out.replace(new RegExp(`([ \\t]*)(<${before}\\b[^>]*/>)`), (m, ind, tag) => `${ind}${tag}\n${ind}<${n} />`);
+    else if (after) out = out.replace(new RegExp(`([ \\t]*)(<${after}\\b[^>]*/>)`), (m, ind, tag) => `${ind}<${n} />\n${ind}${tag}`);
+    else if (/<\/main>/.test(out)) out = out.replace(/([ \t]*)<\/main>/, (m, ind) => `${ind}  <${n} />\n${m}`);
+  });
+  return out;
 }
 
 /** The headline's last words in <em> when the model left it plain text: the CSS marks them. */
@@ -838,6 +1049,21 @@ function repairRules(rel, code, exists, tones, cp) {
       return c ? `<span${mid}className="${c}"` : `<span${mid.replace(/\s+$/, '')}`;
     }).replace(/className="([^"]*)\bjustify-between\b([^"]*)"(?=[^>]*>\s*<span\b[^>]*>[^<]*<\/span>\s*<span\b[^>]*border-dotted)/g, (all, a, b) => all.replace(/\bitems-center\b/, 'items-baseline'));
   }
+  cp('fake-images', out);
+  // a picture from a file or site that isn't there becomes the photo frame (a real file in public/ stays)
+  out = out.replace(/<img\b((?:=>|[^>])*?)\/?>/g, (tag, attrs) => {
+    const get = (n) => (attrs.match(new RegExp(`\\b${n}=(?:"([^"]*)"|'([^']*)')`)) || []).slice(1).find((v) => v !== undefined);
+    const src = get('src');
+    if (src === undefined || /\{/.test(attrs.replace(/className=\{[^}]*\}/, '')) || (src.startsWith('/') && !/placeholder|example/i.test(src))) return tag;
+    const label = (get('alt') || '').replace(/"/g, '');
+    const cls = get('className');
+    return `<Photo label="${label}"${cls ? ` className="${cls}"` : ''} />`;
+  });
+  cp('kit-imports', out);
+  out = kitImports(rel, out);
+  cp('typography', out);
+  // "..." as one character, and a dash between two times or numbers as a range
+  out = out.replace(/>([^<>{}()[\]=;]+)</g, (m, t) => `>${t.replace(/(\S)\.\.\.(?=\s|$)/g, '$1…').replace(/(\d)\s+-\s+(\d)/g, '$1 – $2')}<`);
   cp('headline-mark', out);
   if (!/Header\.[jt]sx$/.test(rel)) out = markHeadline(out);
   cp('small-text', out);
@@ -992,4 +1218,4 @@ function stepFiles(list, i, vite = true) {
   return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
 }
 
-module.exports = { SIGNATURES, signatureFor, markHeadline, buttonsOnPrimary, credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
+module.exports = { keepParts, KIT, kitHelp, kitImports, useHistory, historyOf, SIGNATURES, signatureFor, markHeadline, buttonsOnPrimary, credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
