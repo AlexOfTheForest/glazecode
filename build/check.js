@@ -357,6 +357,22 @@ const server = http.createServer((req, res) => {
         const form = W.repairJsx('src/components/Contact.jsx', '<form onSubmit={send}><input id="email" /><input name="phone" type="text" /><input name="name" /><input type="date" /><button>Senden →</button></form>');
         form === '<form onSubmit={send}><input autoComplete="email" type="email" id="email" /><input autoComplete="tel" name="phone" type="text" /><input autoComplete="name" name="name" /><input type="date" /><button>Senden</button></form>' ? ok('website: form fields get the right phone keyboard and autofill, buttons lose the arrow') : bad(`website form fields: ${form}`);
         const css = W.themeCss({ colours: { background: '#ffffff', text: '#111111', primary: '#145c7a', accent: '#f4b942', surface: '#eeeeee' }, fonts: { head: 'Gloock', body: 'Albert Sans' } });
+        {
+          const warm = W.parseBrief('Name: Crumb\nBusiness: bakery\nMood: warm and friendly\nSections: prices, about', null);
+          const plain = W.parseBrief('Name: X\nBusiness: y\nMood: something else', null, () => 0);
+          const sigCss = W.themeCss({ ...warm, signature: 'editorial' });
+          warm.signature === 'soft' && W.SIGNATURES[plain.signature] && /counter\(part/.test(sigCss) && /--radius-lg: \.375rem/.test(sigCss) && /animation-timeline: view\(\)/.test(sigCss) && /Style: Soft and round/.test(W.stepPrompt('bakery', warm, W.steps(warm), 1))
+            ? ok('website: every site gets a style that fits its mood, in the CSS and in each step') : bad(`website signature: ${warm.signature} ${plain.signature}`);
+          W.markHeadline('<h1 className="a">Fresh bread every morning</h1>') === '<h1 className="a">Fresh bread <em>every morning</em></h1>' && W.markHeadline('<h1>Hi {x} there</h1>') === '<h1>Hi {x} there</h1>' && W.markHeadline('<h1>One <em>two</em> three</h1>') === '<h1>One <em>two</em> three</h1>'
+            ? ok('website: a plain headline gets its last words marked, others are left alone') : bad('markHeadline');
+          W.buttonsOnPrimary('<section className="bg-primary"><a className="bg-primary text-on-primary">x</a><div className="bg-surface"><a className="bg-primary text-on-primary">y</a></div></section>') === '<section className="bg-primary"><a className="bg-accent text-on-accent">x</a><div className="bg-surface"><a className="bg-primary text-on-primary">y</a></div></section>'
+            ? ok('website: a button on its own colour takes the accent, buttons in light cards keep theirs') : bad('buttonsOnPrimary');
+          {
+            const row = W.repairJsx('src/components/Prices.jsx', '<div className="flex items-center justify-between"><span className="flex-1">Bread</span><span className="border-b border-dotted border-line mx-3"></span><span>$3</span></div>');
+            /<span>Bread<\/span><span className="flex-1 border-b border-dotted/.test(row) && /items-baseline/.test(row)
+              ? ok('website: the dotted line between a name and its price fills the space') : bad(`menu leaders: ${row}`);
+          }
+        }
         /scroll-padding-top/.test(css) && /min-height: 44px/.test(css) && /font-size: 1rem/.test(css) && /max-width: 68ch/.test(css) ? ok('website: theme has tap sizes, readable line length and no zoom on phone inputs') : bad('website theme basics');
       }
       {

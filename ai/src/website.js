@@ -43,6 +43,53 @@ const PALETTES = [
   ['slate and lime', '#f5f6f4', '#1e2224', '#2f3a40', '#9cbf3f', '#e5e8e3'],
 ];
 
+// A site's own look beyond colours and fonts: one set of details used on the whole page. Most of it is CSS, so a
+// small model can't forget it; the rule tells the model the rest. Picked by the brief's mood, else at random.
+const SIGNATURES = {
+  editorial: {
+    match: /editorial|magazine|classic|precise|crisp|trust|swiss|strict/i,
+    rule: 'Editorial: sections are separated by thin rules and every section heading gets a number above it (the CSS adds the numbers: never write them). Headings are left-aligned, there is a lot of white space, and lists are rows divided by thin border-line lines rather than rounded cards.',
+    theme: '  --radius-lg: .375rem;\n  --radius-xl: .5rem;\n  --radius-2xl: .75rem;',
+    css: `main { counter-reset: part; }
+main > section + section { border-top: 1px solid var(--color-line); }
+main > section:not(#top) h2:first-of-type::before { counter-increment: part; content: counter(part, decimal-leading-zero); display: block; margin-bottom: 1.25rem; font: 600 .8rem/1 var(--font-body); letter-spacing: .25em; color: var(--color-primary); }
+main > section.bg-primary h2:first-of-type::before { color: inherit; opacity: .75; }`,
+  },
+  layered: {
+    match: /premium|quiet|calm|spacious|modern|elegant/i,
+    rule: 'Layered: every section slides over the one before it like a sheet with big rounded top corners (the CSS does this). Inside the sections, calm cards with rounded-2xl corners, soft borders and plenty of space.',
+    theme: '  --radius-lg: .75rem;\n  --radius-xl: 1.25rem;\n  --radius-2xl: 1.75rem;',
+    css: `main > section:not(#top) { position: relative; border-radius: 2.25rem 2.25rem 0 0; margin-top: -2.25rem; box-shadow: 0 -1px 0 var(--color-line), 0 -28px 50px -36px color-mix(in srgb, var(--color-ink) 45%, transparent); }
+@media (min-width: 768px) { main > section:not(#top) { border-radius: 3.5rem 3.5rem 0 0; margin-top: -3.5rem; } }`,
+  },
+  soft: {
+    match: /warm|friendly|soft|playful|natural|earthy|cosy|cozy|home/i,
+    rule: 'Soft and round: pill-shaped buttons (rounded-full), cards with rounded-3xl corners. The picture panel in the hero becomes an arch and a short rounded bar in the accent colour sits under each section heading (the CSS adds it).',
+    theme: '  --radius-lg: 1rem;\n  --radius-xl: 1.5rem;\n  --radius-2xl: 2rem;\n  --radius-3xl: 2.5rem;',
+    css: `main > section:not(#top) h2:first-of-type::after { content: ''; display: block; width: 2.75rem; height: .375rem; border-radius: 999px; background: var(--color-accent); margin-top: 1.1rem; }
+main > section .text-center h2::after, main > section h2.text-center::after { margin-inline: auto; }
+#top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) { border-radius: 999px 999px 2rem 2rem; }`,
+  },
+  graphic: {
+    match: /bold|graphic|loud|confident|sport|industrial/i,
+    rule: 'Bold and graphic: confident headings, a small uppercase label above each section heading (text-xs font-semibold uppercase tracking-[0.2em] text-primary, on a primary background text-on-primary), square corners (rounded-sm) and solid blocks of colour instead of soft shadows. A thick bar in the accent colour sits under each section heading (the CSS adds it).',
+    theme: '  --radius-sm: .125rem;\n  --radius-lg: .25rem;\n  --radius-xl: .25rem;\n  --radius-2xl: .375rem;',
+    css: `@layer base { h1, h2 { letter-spacing: -0.035em; } }
+main > section:not(#top) h2:first-of-type::after { content: ''; display: block; width: 4rem; height: .4rem; background: var(--color-accent); margin-top: 1.25rem; }
+main > section .text-center h2::after, main > section h2.text-center::after { margin-inline: auto; }`,
+  },
+  airy: {
+    match: /airy|light|fresh|clean|minimal/i,
+    rule: 'Light and airy: thin 1px border-line borders, a lot of space, a small uppercase label in text-muted above each section heading (text-xs uppercase tracking-[0.2em]), rounded-xl corners and no heavy shadows. Sections in the surface colour get a faint dot pattern (the CSS adds it).',
+    theme: '  --radius-lg: .625rem;\n  --radius-xl: .875rem;\n  --radius-2xl: 1.25rem;',
+    css: `main > section.bg-surface { background-image: radial-gradient(color-mix(in srgb, var(--color-ink) 10%, transparent) 1px, transparent 1.5px); background-size: 22px 22px; }`,
+  },
+};
+const signatureFor = (mood, rnd = Math.random) => {
+  const fit = Object.keys(SIGNATURES).filter((k) => SIGNATURES[k].match.test(mood || ''));
+  return fit.length ? one(fit, rnd) : one(Object.keys(SIGNATURES), rnd);
+};
+
 // What each section is about. Variants are different good layouts; one is picked per site.
 const SECTIONS = {
   hero: {
@@ -52,6 +99,7 @@ const SECTIONS = {
       'A split hero: on one side the headline (h1), one sentence on what the business offers and for whom, a primary button for the main action and a secondary text link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). On the other side a tall rounded-lg panel in the surface colour with one large lucide icon of the most typical thing of this business in the middle (size={160} strokeWidth={1.25}, text-primary). Side by side on desktop, stacked on phones.',
       'A typographic hero: a very large headline (h1) across the full width, below it one sentence, the primary button and a secondary link, then one quiet line of facts in text-muted (opening hours · phone as a tel: link). Behind it a calm band in the surface colour; on wide screens one very large lucide icon of the business (size={320} strokeWidth={0.75}) sits faintly at the right edge (text-primary opacity-10, aria-hidden).',
       'A panel hero: a big rounded panel in the primary colour with light text: headline (h1), one sentence and two buttons. Under the panel one quiet line of facts in text-muted (opening hours · where · phone as a tel: link).',
+      'An editorial hero: a small uppercase label (text-sm tracking-[0.2em]) saying what and where, then the headline (h1) very large across two lines. On wide screens a narrow column to its right holds one sentence, the primary button and a text link. Under it all, a thin border-line rule and a row of three short facts, each a word or number in font-head text-3xl with a small label in text-muted under it (for example since when, where, opening hours).',
     ],
   },
   services: {
@@ -60,6 +108,7 @@ const SECTIONS = {
       'A grid of 4-6 services. Each: a small inline SVG line icon that fits the service, the name (h3) and one useful sentence. Not all cards the same: the first one spans two columns and has a little more text. Cards use the surface colour and a thin line border, no heavy shadows.',
       'Services as rows: each row has the service name on the left (h3), one or two sentences in the middle and a short detail on the right (how long it takes, or who it is for). Rows are separated by thin lines; a heading and a short intro sit above. 4-6 services.',
       'Two columns: on the left the section heading and a short paragraph that stays in view while scrolling (position: sticky); on the right a list of 4-6 services, each with an inline SVG icon, name (h3) and one sentence.',
+      'Services as a numbered list: each row starts with a big number (01, 02, …) in font-head text-4xl text-primary, then the service name (h3) and one or two sentences. Rows are separated by thin border-line lines and sit in two columns on wide screens. 4-6 services.',
     ],
   },
   about: {
@@ -67,6 +116,7 @@ const SECTIONS = {
     variants: [
       'Split: on one side 2 short paragraphs about the business: who runs it, since when and what makes it different; on the other a short list of plain facts (no cards, no icons) (for example since when, languages spoken, parking, accessibility). Facts that you made up are marked as examples.',
       'A large statement sentence in the heading font, then 2-3 short paragraphs in two columns below it, and a simple signature line with the owner\'s name and role (marked as an example).',
+      'The story in numbers: a row of three facts, each a big word or number in font-head text-5xl text-primary with a short label under it (for example the year it opened, what is made by hand each day, how many people work there; marked as examples), then two short paragraphs about the people and what makes the place different.',
     ],
   },
   team: {
@@ -79,13 +129,14 @@ const SECTIONS = {
   prices: {
     title: 'Prices',
     variants: [
-      'A clean price list: rows with the service and its price (example prices) aligned to the right, grouped under 2 small headings, plus a short note (for example how to pay). No pricing cards with "Most popular" badges.',
+      'A clean price list: rows with the service, a dotted line filling the space (a flex-1 span with border-b border-dotted border-line mx-3 mb-1.5) and its price (example prices), grouped under 2 small headings, plus a short note (for example how to pay). No pricing cards with "Most popular" badges.',
     ],
   },
   reviews: {
     title: 'Reviews',
     variants: [
       'Two or three short quotes from customers in the heading font at text-xl md:text-2xl (not bigger), each with a first name and context in small body text. Add a small note that these are example texts to replace with real reviews. No star ratings or invented numbers.',
+      'One big pull quote: a customer\'s words in the heading font at text-3xl md:text-4xl leading-snug with a large opening quotation mark in the accent colour, their first name and context under it; beside it on wide screens (below on phones) two shorter quotes in text-lg. A small note says these are example texts to replace with real reviews. No star ratings.',
     ],
   },
   faq: {
@@ -130,7 +181,7 @@ const kindOf = (text) => {
   return best ? best.k : ['other', null, ['services', 'about', 'reviews', 'faq']];
 };
 const PRODUCTS = 'What the shop sells: the products grouped under 2 or 3 small headings that fit this shop, each with its name, a one-line description and its example price aligned to the right, plus a short note (for example delivery, ordering or returns). No cards, no "Most popular" badges, no cart or checkout.';
-const MENU = 'A menu: the products grouped under 2 or 3 small headings (for example bread, pastries, drinks), each with a one-line description and its price aligned to the right, plus a short note (ordering ahead, allergens). No cards, no "Most popular" badges.';
+const MENU = 'A menu, like a printed one: the products grouped under 2 or 3 small headings (for example bread, pastries, drinks), in two columns on wide screens. Each item is a row with the name, a dotted line filling the space between (a flex-1 span with border-b border-dotted border-line mx-3 mb-1.5) and the price, and a one-line description under it in text-muted. A short note at the end (ordering ahead, allergens). No cards, no "Most popular" badges.';
 
 const pick = (list, n, rnd) => { const a = [...list]; const out = []; while (out.length < n && a.length) out.push(a.splice(Math.floor(rnd() * a.length), 1)[0]); return out; };
 const one = (list, rnd) => list[Math.floor(rnd() * list.length)];
@@ -210,6 +261,7 @@ function parseBrief(text, suggested, rnd = Math.random) {
     business: line(clean, 'business').slice(0, 200),
     mood: line(clean, 'mood').slice(0, 60),
     colours, fonts: { head, body }, headline, name, kind,
+    signature: signatureFor(line(clean, 'mood'), rnd),
     sections: sections.slice(0, 5),
     notes,
   };
@@ -262,6 +314,7 @@ function briefText(b) {
     b.name && `Name: ${b.name}`,
     b.business && `Business: ${b.business}`,
     b.mood && `Mood: ${b.mood}`,
+    b.signature && SIGNATURES[b.signature] && `Style: ${SIGNATURES[b.signature].rule}`,
     `Colours: background ${b.colours.background}, text ${b.colours.text}, primary ${b.colours.primary}, accent ${b.colours.accent}, surface ${b.colours.surface}`,
     `Fonts: headings "${b.fonts.head}", body text "${b.fonts.body}" (already loaded from Google Fonts in index.html)`,
     b.headline && `Headline: ${b.headline}`,
@@ -306,6 +359,7 @@ function readable(c, notes = []) {
  */
 function themeCss(brief) {
   const c = brief.colours;
+  const sig = SIGNATURES[brief.signature];
   const stack = (f) => `'${f}', ${SERIF.test(f) ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
   return `/* Colours and fonts from the design brief, as Tailwind theme values (bg-primary, font-head, …). */
 @theme {
@@ -320,7 +374,7 @@ function themeCss(brief) {
   --color-line: color-mix(in srgb, ${c.text} 14%, transparent);
   --font-head: ${stack(brief.fonts.head)};
   --font-body: ${stack(brief.fonts.body)};
-}
+${sig ? `${sig.theme}\n` : ''}}
 
 @utility container {
   width: 100%;
@@ -337,6 +391,7 @@ function themeCss(brief) {
   section { scroll-margin-top: 5rem; }
   svg { flex-shrink: 0; }
   h1, h2, h3 { text-wrap: balance; }
+  h1 { letter-spacing: -0.025em; }
   p, li { text-wrap: pretty; }
   p { max-width: 68ch; }
   .text-center p, p.text-center { margin-inline: auto; }
@@ -351,12 +406,34 @@ function themeCss(brief) {
   ::selection { background: var(--color-primary); color: var(--color-on-primary); }
 }
 
+/* details that make it feel designed: a soft light behind the hero, the headline's key words marked, steady numbers */
+#top { position: relative; }
+#top::before { content: ''; position: absolute; z-index: -1; pointer-events: none; width: min(46rem, 95vw); aspect-ratio: 1; right: -14rem; top: -16rem; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--color-accent) 30%, transparent), transparent); }
+h1 em, h2 em { font-style: inherit; padding-inline: .06em; background: linear-gradient(transparent 60%, color-mix(in srgb, var(--color-accent) 45%, transparent) 0); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.bg-primary h1 em, .bg-primary h2 em, .bg-ink h1 em { background: none; text-decoration: underline; text-decoration-color: var(--color-accent); text-decoration-thickness: .06em; text-underline-offset: .14em; }
+/* the hero's picture panel: its one icon big, in the middle, in the brand colour */
+#top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) { display: grid; place-items: center; min-height: 20rem; }
+#top .bg-surface:has(svg):not(:has(p, h1, h2, h3, a, button, img, ul)) svg { width: clamp(7rem, 16vw, 15rem); height: auto; color: var(--color-primary); stroke-width: 1.25; }
+[class*="justify-between"], table { font-variant-numeric: tabular-nums; }
+a[class*="bg-primary"]:hover, button[class*="bg-primary"]:hover, a[class*="bg-accent"]:hover, button[class*="bg-accent"]:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -14px color-mix(in srgb, var(--color-ink) 60%, transparent); }
+a:active, button:active { transform: scale(.98); }
+${sig ? `
+/* this site's style: ${brief.signature} */
+${sig.css}
+` : ''}
 /* the first screen comes in once, calmly; not for people who turn motion off */
 @media (prefers-reduced-motion: no-preference) {
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   #top h1 { animation: rise .7s cubic-bezier(.2, .7, .2, 1) both; }
   #top h1 ~ p, #top h1 + * { animation: rise .7s .1s cubic-bezier(.2, .7, .2, 1) both; }
   #top a, #top button { animation: rise .7s .2s cubic-bezier(.2, .7, .2, 1) both; }
+}
+/* the other sections ease in as they scroll into view (browsers without scroll timelines just show them) */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes reveal { from { opacity: 0; transform: translateY(32px); } }
+    main > section:not(#top) > * { animation: reveal linear both; animation-timeline: view(); animation-range: entry 0% cover 22%; }
+  }
 }
 `;
 }
@@ -431,7 +508,7 @@ When the menu is open, a panel under the bar shows the same links stacked (absol
       ? 'Files: src/components/Header.jsx (the menu button uses useState) and src/App.jsx that renders <Header /> and an empty <main>. package.json, vite.config.js, index.html, src/main.jsx, src/index.css and src/theme.css already exist: don\'t write them.'
       : 'Files: the COMPLETE index.html with the header inside <body> before <main>, and script.js for the menu button (it also calls lucide.createIcons()). Keep everything already in <head>.';
   } else {
-    const headline = s.kind !== 'hero' ? '' : brief.headline ? `\nUse this headline: "${brief.headline}".` : '\nWrite a specific headline about what this business does for people (at most 8 words): plain words a customer would say, not a greeting and not a slogan.';
+    const headline = s.kind !== 'hero' ? '' : `${brief.headline ? `\nUse this headline: "${brief.headline}".` : '\nWrite a specific headline about what this business does for people (at most 8 words): plain words a customer would say, not a greeting and not a slogan.'} Wrap the one or two words of it that matter most in <em> (the CSS marks them).`;
     what = `${s.variant}${headline}${s.tone ? `\n${TONE[s.tone]}` : ''}${s.kind === 'contact' ? ` The footer has ${s.tone === 'primary' ? 'bg-ink text-bg' : 'bg-primary text-on-primary'}.` : ''}`.replace('© YEAR', `© ${year}`);
     const id = s.kind === 'hero' ? 'top' : s.kind;
     files = vite
@@ -574,6 +651,38 @@ function lintHeadings(rel, code, others) {
 /** Repairs a file a small model wrote. Each rule that changed something is reported to onRepair listeners by name. */
 const repairListeners = [];
 function onRepair(fn) { repairListeners.push(fn); }
+/**
+ * A button in the primary colour on a section that is itself the primary colour can't be seen: there it takes the
+ * accent colour. Buttons inside a light card on that section keep theirs.
+ */
+function buttonsOnPrimary(code) {
+  const sec = code.match(/<section\b[^>]*className="(?:[^"]*\s)?bg-primary(?:\s|")/);
+  if (!sec) return code;
+  const keep = [];
+  let inner = code;
+  for (let k, kr = /<\w+\b[^>]*className="(?:[^"]*\s)?bg-(?:surface|bg)(?:\s|")/g; (k = kr.exec(inner));) {
+    const e = closeOf(inner, k.index);
+    if (e > 0) { keep.push(inner.slice(k.index, e)); inner = inner.slice(0, k.index) + `\u0000${keep.length - 1}\u0000` + inner.slice(e); kr.lastIndex = k.index + 3; }
+  }
+  inner = inner.replace(/<(a|button)\b([^>]*?)className="([^"]*)"/g, (all, tag, mid, cls) => {
+    if (!/(^|\s)bg-primary(\s|$)/.test(cls)) return all;
+    const c = cls.replace(/(^|\s)bg-primary(?=\s|$)/g, '$1bg-accent').replace(/(^|\s)text-on-primary(?=\s|$)/g, '$1text-on-accent')
+      .replace(/(^|\s)(hover|focus|focus-visible):(bg|ring|border)-primary\b/g, '$1$2:$3-accent');
+    return `<${tag}${mid}className="${/text-on-accent/.test(c) ? c : `${c} text-on-accent`}"`;
+  });
+  return inner.replace(/\u0000(\d+)\u0000/g, (m, n) => keep[Number(n)]);
+}
+
+/** The headline's last words in <em> when the model left it plain text: the CSS marks them. */
+function markHeadline(code) {
+  if (/<em\b/.test(code)) return code;
+  return code.replace(/(<h1\b[^>]*>)(\s*)([^<>{}]+?)(\s*)(<\/h1>)/, (all, open, a, text, b, close) => {
+    const words = text.trim().split(/\s+/);
+    if (words.length < 3) return all;
+    return `${open}${a}${words.slice(0, -2).join(' ')} <em>${words.slice(-2).join(' ')}</em>${b}${close}`;
+  });
+}
+
 function repairJsx(rel, code, exists = null, tones = null) {
   const hits = [];
   let last = code;
@@ -717,6 +826,20 @@ function repairRules(rel, code, exists, tones, cp) {
   cp('one-h1', out);
   // the page has one h1, the headline in the hero; the brand in the header links to the top instead
   if (/Header\.[jt]sx$/.test(rel)) out = out.replace(/<h1\b([^>]*)>([\s\S]*?)<\/h1>/g, (m, attrs, inner) => `<a href="#top"${attrs}>${inner}</a>`);
+  cp('button-on-own-colour', out);
+  out = buttonsOnPrimary(out);
+  cp('menu-leaders', out);
+  // a dotted line between a name and its price fills the space; models often stretch the name instead
+  if (/border-dotted/.test(out)) {
+    out = out.replace(/<span\b([^>]*)className="([^"]*)"/g, (all, mid, cls) => {
+      const dotted = /(^|\s)border-dotted(\s|$)/.test(cls);
+      const c = dotted ? (/(^|\s)flex-1(\s|$)/.test(cls) ? cls : `flex-1 ${cls}`) : cls.replace(/(^|\s)flex-1(?=\s|$)/g, '').replace(/\s+/g, ' ').trim();
+      if (c === cls) return all;
+      return c ? `<span${mid}className="${c}"` : `<span${mid.replace(/\s+$/, '')}`;
+    }).replace(/className="([^"]*)\bjustify-between\b([^"]*)"(?=[^>]*>\s*<span\b[^>]*>[^<]*<\/span>\s*<span\b[^>]*border-dotted)/g, (all, a, b) => all.replace(/\bitems-center\b/, 'items-baseline'));
+  }
+  cp('headline-mark', out);
+  if (!/Header\.[jt]sx$/.test(rel)) out = markHeadline(out);
   cp('small-text', out);
   // nothing smaller than 14px
   out = out.replace(/className=("[^"]*"|'[^']*'|\{`[^`]*`\})/g, (m) => m.replace(/(^|[\s"'`:])text-xs\b/g, '$1text-sm'));
@@ -869,4 +992,4 @@ function stepFiles(list, i, vite = true) {
   return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
 }
 
-module.exports = { credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
+module.exports = { SIGNATURES, signatureFor, markHeadline, buttonsOnPrimary, credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
