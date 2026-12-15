@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://alexoftheforest.github.io/glazecode/"><img src="docs/preview.gif" width="760" alt="Glazecode: describe a page, the Agent writes it on a local model, and a live preview opens"></a><br>
-  <sub>Recorded in the app on llama3.1:8b, running on the same PC. <a href="https://alexoftheforest.github.io/glazecode/">Watch the full film (1:10, with music)</a></sub>
+  <sub>Recorded in the app on qwen2.5-coder 7B, running on the same PC. <a href="https://alexoftheforest.github.io/glazecode/">Watch the full film (1:10, with music)</a></sub>
 </p>
 
 <p align="center">
