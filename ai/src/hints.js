@@ -41,6 +41,13 @@ function hint(err) {
   return '';
 }
 
+/** The project files an error list names, e.g. "src/App.jsx:12:5 …" or "… from \"src/main.jsx\"". */
+function filesIn(errs) {
+  const out = new Set();
+  for (const e of errs || []) for (const m of String(e).matchAll(/(?:^|[\s"'(])((?:[\w.@-]+\/)*[\w.@-]+\.(?:jsx?|tsx?|mjs|css|html?|json))\b/g)) if (!m[1].includes('node_modules')) out.add(m[1].replace(/^\.?\//, ''));
+  return [...out];
+}
+
 /** "src/App.jsx:12:5 …" → the lines around line 12 of that file, numbered. */
 function snippet(err, root, around = 3) {
   const m = String(err || '').match(/((?:[\w.@-]+\/)*[\w.@-]+\.(?:jsx?|tsx?|mjs|css|html?|json)):(\d+)(?::\d+)?/);
@@ -97,4 +104,4 @@ function kind(err) {
   return k ? k[0] : 'other';
 }
 
-module.exports = { hint, snippet, explain, kind };
+module.exports = { hint, snippet, explain, kind, filesIn };

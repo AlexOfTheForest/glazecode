@@ -88,6 +88,8 @@ class ChatViewProvider {
     this.contextFiles = [];
     this.plan = null; // step-by-step mode: { goal, steps: [{text, status}], index, state }
     this.lastOutcome = null; // how the last answer ended: ok | cut | stopped | failed
+    this.goodFiles = null; // { root, files: Map rel -> text }: the project the last time it ran without errors
+    this.redoStep = false; // the plan step was rolled back and is written again
     this.mode = String(context.globalState.get(MODE_KEY) || 'agent'); // agent | ask | custom:<name>
     this.projectRoot = null; // where chat-created files go when no folder is open
     // Restore the last chat so a closed window or crash doesn't lose it.
@@ -819,6 +821,7 @@ class ChatViewProvider {
         fsp.mkdirSync(path.dirname(full), { recursive: true });
         try { fsp.writeFileSync(full, content, { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
       }
+      this.rememberGood(root);
     }
     this.plan = { goal, web: true, vite, brief, tones: website.tones(list), steps: list.map((s) => ({ text: s.title, kind: s.kind, variant: s.variant, status: 'todo' })), index: 0, state: 'running' };
     this.messages.push({ role: 'assistant', content: `Design brief:\n${website.briefText(brief)}\n\nPlan:\n${list.map((s, i) => `${i + 1}. ${s.title}`).join('\n')}`, kind: 'plan' });
@@ -831,15 +834,17 @@ class ChatViewProvider {
   async runStep(i) {
     const p = this.plan;
     const texts = p.steps.map((s) => s.text);
+    this.redoStep = false;
     p.index = i;
     p.state = 'running';
     p.steps[i].status = 'active';
     this.postPlan();
     const display = planner.stepLabel(texts, i);
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
-    this.messages.push({ role: 'user', content: p.brief
+    const again = p.steps[i].redone ? 'Your last try at this step broke the code and could not be repaired, so it was undone. Write it again from the start, simply and carefully: complete files, each in one code block labelled with its path.\n\n' : '';
+    this.messages.push({ role: 'user', content: again + (p.brief
       ? website.stepPrompt(p.goal, p.brief, p.steps.map((s) => ({ title: s.text, kind: s.kind, variant: s.variant })), i, { vite: p.vite })
-      : planner.stepPrompt(p.goal, texts, i), display, kind: 'step' });
+      : planner.stepPrompt(p.goal, texts, i)), display, kind: 'step' });
     this.post({ type: 'user', text: display, kind: 'step' });
     this.save();
     this.repairAttempt = 0;
@@ -855,11 +860,17 @@ class ChatViewProvider {
       const step = p.steps[p.index];
       if (!step) return;
       if (this.lastOutcome !== 'ok') {
+        this.redoStep = false;
         p.state = 'paused';
         step.status = 'paused';
         this.postPlan();
         this.save();
         return;
+      }
+      if (this.redoStep) {
+        this.redoStep = false;
+        await this.runStep(p.index);
+        continue;
       }
       step.status = 'done';
       if (p.index + 1 >= p.steps.length) {
@@ -964,7 +975,10 @@ class ChatViewProvider {
     const projectRoot = this.root();
     // A website step only needs the look, the page and the part before it; the rest is listed by name.
     const p = this.plan;
-    const only = p && p.brief && p.state === 'running' && p.steps[p.index] ? website.stepFiles(p.steps.map((s) => ({ kind: s.kind })), p.index, p.vite) : null;
+    let only = p && p.brief && p.state === 'running' && p.steps[p.index] ? website.stepFiles(p.steps.map((s) => ({ kind: s.kind })), p.index, p.vite) : null;
+    // a repair sees the whole of every file its errors name, even ones outside this step
+    const asked = this.messages[this.messages.length - 1];
+    if (only && asked && asked.kind === 'repair') only = [...new Set([...only, ...hints.filesIn(asked.errors)])];
     const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only) : null;
     const projectInfo = snap
       ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}`
@@ -1098,16 +1112,35 @@ class ChatViewProvider {
     const token = ++this.verifyToken;
     const status = (text, extra = {}) => this.post({ type: 'devStatus', runId: run.id, key: 'check', text, ...extra });
     status('checking for errors…');
-    const errs = await this.collectErrors(run);
+    let errs = await this.collectErrors(run);
     if (token !== this.verifyToken) return; // the user moved on
     for (const e of errs) stats.count(`error.${hints.kind(e)}`);
     if (!errs.length) {
       if (this.repairAttempt) stats.count(`repair-loop.fixed-after.${this.repairAttempt}`);
       status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : 'checked: no errors found', { ok: true });
       this.repairAttempt = 0;
+      this.rememberGood(run.root);
       return;
     }
-    if (this.repairAttempt >= MAX_REPAIRS) {
+    // out of repairs: never leave the project broken. Back to the last version that ran, and in a plan the step once more.
+    if (this.repairAttempt >= MAX_REPAIRS && !run.rolledBack) {
+      const back = await this.rollBack(run.root);
+      if (back.length) {
+        run.rolledBack = true;
+        this.repairAttempt = 0;
+        stats.count('repair-loop.rolled-back');
+        const p = this.plan;
+        const step = p && p.state === 'running' && p.steps[p.index];
+        const redo = !!step && !step.redone;
+        if (redo) { step.redone = true; this.redoStep = true; }
+        this.post({ type: 'notice', text: `Could not fix ${errs.length === 1 ? 'the error' : `the ${errs.length} errors`} in ${MAX_REPAIRS} tries, so ${back.join(', ')} ${back.length === 1 ? 'is' : 'are'} back to the last version that worked.${redo ? ' Writing this step again from the start.' : ''}` });
+        if (redo) { status('rolled back to the last working version, trying the step again…', { error: true }); return; }
+        const left = await this.collectErrors(run);
+        if (!left.length) { status('rolled back to the last working version: no errors', { ok: true }); return; }
+        errs = left;
+      }
+    }
+    if (this.repairAttempt >= MAX_REPAIRS || run.rolledBack) {
       status(`still ${errs.length} error${errs.length === 1 ? '' : 's'} after ${MAX_REPAIRS} repair attempts`, { error: true });
       this.post({ type: 'repairFailed', runId: run.id, errors: errs });
       stats.count('repair-loop.gave-up');
@@ -1136,6 +1169,50 @@ class ChatViewProvider {
     this.repairAttempt++;
     status(`found ${errs.length} error${errs.length === 1 ? '' : 's'}, repairing…`, { error: true });
     await this.repairWith(run.root, errs, { same });
+  }
+
+  /** Code files of the project and their text, as the editor has them (unsaved changes included). */
+  codeFiles(root) {
+    const map = new Map();
+    const open = new Map((Array.isArray(vscode.workspace.textDocuments) ? vscode.workspace.textDocuments : []).map((d) => [path.normalize(d.uri.fsPath).toLowerCase(), d]));
+    for (const rel of files.listProject(root, 150)) {
+      if (!/\.(jsx?|tsx?|mjs|css|json|html?)$/i.test(rel) || /(^|\/)package-lock\.json$/.test(rel)) continue;
+      const full = path.join(root, rel);
+      const doc = open.get(path.normalize(full).toLowerCase());
+      try { map.set(rel, doc ? doc.getText() : fsp.readFileSync(full, 'utf8')); } catch { /* gone meanwhile */ }
+    }
+    return map;
+  }
+
+  rememberGood(root) {
+    if (root) this.goodFiles = { root, files: this.codeFiles(root) };
+  }
+
+  /** Every code file changed since the project last ran without errors goes back to that version; ones added since go to the trash. */
+  async rollBack(root) {
+    const good = this.goodFiles;
+    if (!root || !good || good.root !== root) return [];
+    const now = this.codeFiles(root);
+    const back = [];
+    for (const rel of new Set([...now.keys(), ...good.files.keys()])) {
+      const then = good.files.get(rel);
+      if (then === now.get(rel)) continue;
+      const uri = vscode.Uri.file(path.join(root, rel));
+      if (then === undefined) {
+        for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (t.input instanceof vscode.TabInputText && t.input.uri.fsPath === uri.fsPath) await vscode.window.tabGroups.close(t, true);
+        await vscode.workspace.fs.delete(uri, { useTrash: true });
+      } else if (!now.has(rel)) {
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(then, 'utf8'));
+      } else {
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(uri, new vscode.Range(0, 0, doc.lineCount, 0), then);
+        await vscode.workspace.applyEdit(edit);
+        await doc.save();
+      }
+      back.push(rel);
+    }
+    return back;
   }
 
   async repairWith(root, errs, { same = false } = {}) {

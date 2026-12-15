@@ -99,9 +99,20 @@ function parseInfo(info) {
 const LABEL_RE = /^\s*(?:#{1,6}\s*)?(?:\d+[.)]\s*)?(?:file(?:name)?\s*:?\s*)?[*_`"']*([\w@.\-/\\]+\.\w{1,10})[*_`"']*\s*:?\s*$/i;
 const labelOf = (line) => { const m = (line || '').match(LABEL_RE); return m && PATH_RE.test(m[1]) ? m[1] : ''; };
 
+// "```jsx" / "src/App.jsx" / "```jsx": the path in a block of its own with a second block opened right under it.
+// Read as one block labelled with that path. A closing fence never names a language, so that line opens.
+const DOUBLE_FENCE = /^([ \t]*)```([\w+#.-]+)[ \t]*\r?\n[ \t]*(?:\/\/[ \t]*)?[*_`"']*([\w@.\-/\\]+\.\w{1,10})[*_`"']*:?[ \t]*\r?\n[ \t]*```([\w+#.-]+)[ \t]*(?=\r?\n|$)/gm;
+const mergeFences = (md) => md.replace(DOUBLE_FENCE, (all, indent, a, file, lang) => (PATH_RE.test(file) ? `${indent}\`\`\`${lang} ${file}` : all));
+
+/** A fence line is never part of a code file: drop the ones a model left at the top or bottom. */
+function unfence(rel, text) {
+  if (/\.(md|mdx|markdown|txt)$/i.test(rel || '')) return text;
+  return text.replace(/^(?:[ \t]*```[\w+#.-]*[ \t]*\r?\n)+/, '').replace(/(?:\r?\n[ \t]*```[\w+#.-]*[ \t]*)+\s*$/, (m) => (/\n\s*$/.test(m) ? '\n' : ''));
+}
+
 /** All complete code blocks in a markdown answer. */
 function codeBlocks(md) {
-  const text = md.replace(/^\s*<think>[\s\S]*?<\/think>/, '');
+  const text = mergeFences(md.replace(/^\s*<think>[\s\S]*?<\/think>/, ''));
   const out = [];
   const re = /```([^\n`]*)\n([\s\S]*?)\n?```/g;
   let m, last = 0, pending = '';
@@ -137,7 +148,7 @@ function codeBlocks(md) {
 function withoutWrittenFiles(md) {
   const written = new Set(extractFiles(md).map((x) => x.path));
   if (!written.size) return md;
-  return md.replace(/```([^\n`]*)\n[\s\S]*?\n?```/g, (block, info) => {
+  return mergeFences(md).replace(/```([^\n`]*)\n[\s\S]*?\n?```/g, (block, info) => {
     const file = parseInfo(info).file;
     // dropped without a note: small models copy a note like "(wrote App.jsx)" instead of writing the file
     return file && written.has(normalize(file)) ? '' : block;
@@ -192,4 +203,4 @@ function projectSnapshot(root, budget = 24000, only = null) {
   return { text, list, skipped };
 }
 
-module.exports = { projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, normalize, safeJoin };
+module.exports = { projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };

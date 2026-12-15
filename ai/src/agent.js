@@ -103,7 +103,7 @@ function repaint(fsPath) {
 // ---------- streaming parser ----------
 /** Fenced blocks in a (possibly unfinished) answer: [{info, content, closed}] */
 function parseStreaming(text, final = false) {
-  const t = text.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, '');
+  const t = files.mergeFences(text.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, ''));
   const lines = t.split('\n');
   const last = lines.length - 1; // the last line may still be arriving
   const blocks = [];
@@ -231,7 +231,7 @@ class AgentRun {
       const st = this.files.get(rel) || await this.open(rel, i);
       if (!st) return;
       // the path written as the first line inside the block is a label, not code
-      const content = BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content;
+      const content = files.unfence(rel, BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content);
       if (content !== st.written) await this.write(st, content);
       if ((b.closed || final) && !st.done) await this.complete(st);
     }
@@ -240,7 +240,7 @@ class AgentRun {
   async applyWhole(rel, content) {
     const st = await this.open(rel);
     if (!st) return;
-    await this.write(st, content);
+    await this.write(st, files.unfence(rel, content));
     await this.complete(st);
   }
 

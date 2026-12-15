@@ -281,6 +281,21 @@ const server = http.createServer((req, res) => {
     live.length === 1 && live[0].content === '<h1>Hi</h1>' && !live[0].closed ? ok('agent: streams a half-written file (no partial line)') : bad(`agent stream: ${JSON.stringify(live)}`);
     const fin = A.parseStreaming('```css style.css\na{}\n```\nDone.', true);
     fin[0].closed && fin[0].content === 'a{}' ? ok('agent: closed block detected') : bad('agent closed block');
+    {
+      // a real qwen2.5-coder 7B repair answer: the path in its own block, then a second block opened right under it
+      const dbl = 'I will update both files.\n\n\`\`\`jsx\nsrc/App.jsx\n\`\`\`jsx\nimport React from \'react\';\nexport default function App() {\n  return <main />;\n}\n\`\`\`\n\n\`\`\`jsx\nsrc/components/About.jsx\n\`\`\`jsx\nconst About = () => <section />;\nexport default About;\n\`\`\`\n\nDone.';
+      const got = F.extractFiles(dbl);
+      got.map((x) => x.path).join(',') === 'src/App.jsx,src/components/About.jsx' && got.every((x) => !x.content.includes('\`\`\`') && /^(import|const)/.test(x.content))
+        ? ok('files: a path block with a second fence under it is one file, no fence written') : bad(`files double fence: ${JSON.stringify(got)}`);
+      const st = A.parseStreaming(dbl, true).filter((b) => b.content.trim());
+      st.length === 2 && st.every((b) => !b.content.includes('\`\`\`') && /^(import|const)/.test(b.content)) && /src\/App\.jsx/.test(st[0].info)
+        ? ok('agent: streaming reads the double fence the same way') : bad(`agent double fence: ${JSON.stringify(st)}`);
+      const half = A.parseStreaming(dbl.slice(0, dbl.indexOf('return')));
+      half.length === 1 && /src\/App\.jsx/.test(half[0].info) && !half[0].content.includes('\`\`\`') ? ok('agent: ...also while it is still arriving') : bad(`agent double fence live: ${JSON.stringify(half)}`);
+      F.unfence('src/a.jsx', '\`\`\`jsx\nx();\n\`\`\`\n') === 'x();\n' && F.unfence('README.md', '\`\`\`js\nx\n\`\`\`') === '\`\`\`js\nx\n\`\`\`' ? ok('files: fence lines never end up in a code file (markdown files keep theirs)') : bad('unfence');
+      const H = require(path.join(ai, 'src', 'hints.js'));
+      H.filesIn(['src/App.jsx:1:1 Unterminated string', 'Dev server: Failed to resolve import "./x" from "src/components/About.jsx"', 'at node_modules/react/index.js']).join(',') === 'src/App.jsx,src/components/About.jsx' ? ok('hints: the files an error list names') : bad('hints filesIn');
+    }
     const ip = (before, info, content, closed = true, hints) => A.inferPath({ before, info, content, closed }, { hints });
     ip("I'll continue the App.jsx file by completing the dog facts array.", 'javascriptreact', 'const { useState } = React;\nconst App = () => {') === 'App.jsx' ? ok('agent: unlabeled block -> file named in the sentence (your screenshot case)') : bad('infer from prose');
     ip('Here:', 'jsx', '// src/components/Header.jsx\nexport default function Header() {}') === 'src/components/Header.jsx' ? ok('agent: unlabeled block -> path in first-line comment') : bad('infer from comment');
@@ -609,6 +624,9 @@ const server = http.createServer((req, res) => {
         const header = fs.readFileSync(path.join(p, 'src', 'components', 'Header.jsx'), 'utf8');
         /import \{ useState \} from 'react'/.test(app) && /import \{ Dog, Phone \} from 'lucide-react'/.test(hero) && /export default Hero;/.test(hero) && /export \{ Header \};/.test(header) && A.fixProject(p).length === 0 && ch1.length === 4
           ? ok('autofix: hooks, icons and default/named export mismatches are fixed without the AI, once') : bad(`autofix: ${JSON.stringify(ch1)}`);
+        fs.writeFileSync(path.join(p, 'src', 'App.jsx'), '\`\`\`jsx\nsrc/App.jsx\n' + app + '\`\`\`\n');
+        const md = A.fixProject(p);
+        md.length === 1 && md[0].kind === 'markdown-in-code' && fs.readFileSync(path.join(p, 'src', 'App.jsx'), 'utf8') === app ? ok('autofix: markdown fences and a path line left in a code file are removed') : bad(`autofix markdown: ${JSON.stringify(md)}`);
       }
       {
         const W = require(path.join(ai, 'src', 'website.js'));

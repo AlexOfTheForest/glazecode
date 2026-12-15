@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ICONS } = require('./website');
+const { unfence } = require('./files');
 
 const HOOKS = ['useState', 'useEffect', 'useRef', 'useMemo', 'useCallback', 'useContext', 'useReducer', 'useId', 'useLayoutEffect'];
 const SOURCE = /\.(jsx|tsx|js|ts)$/;
@@ -66,6 +67,15 @@ function fixProject(root) {
   try { pkg = fs.readFileSync(path.join(root, 'package.json'), 'utf8'); } catch { /* none */ }
   const hasLucide = /"lucide-react"/.test(pkg) || [...code.values()].some((c) => /from\s+['"]lucide-react['"]/.test(c));
   const icons = new Set(ICONS);
+
+  // markdown that ended up in a code file: a ``` fence at the top or bottom, or the file's path as its first line
+  for (const rel of list) {
+    const c = code.get(rel);
+    let out = unfence(rel, c);
+    const first = out.match(/^[ \t]*(?:\/\/[ \t]*)?[*_`"']*([\w@.\-/]+\.(?:jsx?|tsx?|mjs|cjs))[*_`"']*:?[ \t]*\r?\n/);
+    if (first && (first[1] === rel || rel.endsWith('/' + first[1]))) out = out.slice(first[0].length);
+    if (out !== c) { code.set(rel, out); changes.push({ rel, kind: 'markdown-in-code', what: 'removed markdown that was left in the code' }); }
+  }
 
   for (const rel of list) {
     let c = code.get(rel);
