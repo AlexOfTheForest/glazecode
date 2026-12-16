@@ -555,6 +555,60 @@ const server = http.createServer((req, res) => {
       chat = make([]);
       expect(chat.plan.state === 'paused' && chat.plan.steps[1].status === 'paused', 'plan: a plan cut off by a closed window comes back paused');
 
+      {
+        // a program in another language plans in that language; moves and deletes happen in the project and undo brings them back
+        global.planReply = '1. Set up Cargo.toml and main.rs\n2. Add the todo list';
+        const cr = make([]);
+        await cr.send('make a todo app in rust');
+        expect(cr.plan.lang === 'rust' && cr.plan.state === 'done', 'languages: a request in Rust is planned and built as a Rust project');
+        const os = require('os');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-ops-'));
+        fs.mkdirSync(path.join(dir, 'src', 'old'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'a');
+        fs.writeFileSync(path.join(dir, 'src', 'old', 'b.js'), 'b');
+        fs.writeFileSync(path.join(dir, 'keep.js'), 'k');
+        vscodeStub.Uri = { file: (p) => ({ fsPath: p }) };
+        vscodeStub.workspace.fs = { rename: async (x, y) => fs.renameSync(x.fsPath, y.fsPath), delete: async (x) => fs.rmSync(x.fsPath, { recursive: true }) };
+        vscodeStub.window.tabGroups = { all: [] };
+        const F2 = require(path.join(ai, 'src', 'files.js'));
+        const ops = F2.fileOps('Tidying up.\n```files\nmove src/a.js -> lib/a.js\ndelete src/old\nmkdir assets\ndelete ../outside\nmove keep.js -> lib/a.js\n```');
+        const run = { root: dir };
+        const done = await cr.applyFileOps(run, ops);
+        const after = [fs.existsSync(path.join(dir, 'lib', 'a.js')), !fs.existsSync(path.join(dir, 'src', 'old')), fs.existsSync(path.join(dir, 'assets')), fs.existsSync(path.join(dir, 'keep.js'))];
+        cr.runs.set(77, { ...run, files: new Map(), ops: run.ops });
+        await cr.undoAll(77);
+        const back = [fs.readFileSync(path.join(dir, 'src', 'a.js'), 'utf8') === 'a', fs.readFileSync(path.join(dir, 'src', 'old', 'b.js'), 'utf8') === 'b', !fs.existsSync(path.join(dir, 'assets'))];
+        expect(ops.length === 4 && done.length === 3 && after.every(Boolean) && back.every(Boolean) && cr.posts.some((m) => m.type === 'notice' && /lib\/a\.js already exists/.test(m.text)),
+          'files: the model moves, deletes and makes folders inside the project only, never overwriting, and undo brings it all back');
+        {
+          // streaming an answer: a file is saved when its block closes, and later updates must not leave it unsaved
+          const docs = new Map();
+          class Doc { constructor(p) { this.uri = { fsPath: p }; this.text = fs.readFileSync(p, 'utf8'); this.isDirty = false; } getText() { return this.text; } get lineCount() { return this.text.split('\n').length; } async save() { fs.writeFileSync(this.uri.fsPath, this.text); this.isDirty = false; return true; } }
+          Object.assign(vscodeStub.workspace, {
+            openTextDocument: async (u) => { if (!docs.has(u.fsPath)) docs.set(u.fsPath, new Doc(u.fsPath)); return docs.get(u.fsPath); },
+            applyEdit: async (e) => { const d = docs.get(e.at.fsPath); d.text = e.text; d.isDirty = true; return true; },
+          });
+          vscodeStub.WorkspaceEdit = class { replace(u, r, text) { this.at = u; this.text = text; } };
+          vscodeStub.Range = class {};
+          vscodeStub.ViewColumn = { One: 1 };
+          vscodeStub.TextEditorRevealType = {};
+          Object.assign(vscodeStub.window, { showTextDocument: async () => ({}), visibleTextEditors: [] });
+          const A = require(path.join(ai, 'src', 'agent.js'));
+          const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-stream-'));
+          const ar = new A.AgentRun({ getRoot: async () => sdir, post: () => {} });
+          const pause = () => new Promise((res) => setTimeout(res, 300));
+          let answer = 'Here it is.\n```js a.js\nconst a = 1;\n```\n';
+          ar.update(answer); await pause();
+          answer += 'Now the second file.\n'; ar.update(answer); await pause();
+          answer += '```js a.js\nconst a = 2;\n```\nDone.'; ar.update(answer); await pause();
+          await ar.finish(answer);
+          const d = docs.get(path.join(sdir, 'a.js'));
+          !d.isDirty && fs.readFileSync(path.join(sdir, 'a.js'), 'utf8') === 'const a = 2;\n' && d.text === 'const a = 2;\n'
+            ? ok('agent: a finished file stays saved while the answer goes on, and a newer copy of it is saved too') : bad(`agent stream: ${JSON.stringify({ dirty: d.isDirty, text: d.text, disk: fs.readFileSync(path.join(sdir, 'a.js'), 'utf8') })}`);
+        }
+        cr.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'READ a' }, { role: 'user', content: 'a', kind: 'lookup' }, { role: 'assistant', content: 'READ b' }, { role: 'user', content: 'b', kind: 'lookup' });
+        expect(cr.lookupsInARow() === 2, 'files: READ and SEARCH rounds are counted from the user\'s last message');
+      }
       global.planReply = '1. Just do it';
       chat = make([]);
       await chat.send('make a tiny app that says hello');
@@ -623,6 +677,173 @@ const server = http.createServer((req, res) => {
     bad(`unexpected: ${e.stack}`);
   } finally {
     server.close();
+  }
+  // ---------- programs in other languages ----------
+  {
+    console.log('\nOther languages');
+    const os = require('os');
+    const L = require(path.join(ai, 'src', 'langs.js'));
+    const F = require(path.join(ai, 'src', 'files.js'));
+    const H = require(path.join(ai, 'src', 'hints.js'));
+    const P = require(path.join(ai, 'src', 'plan.js'));
+    const named = {
+      'make a todo app in rust': 'rust', 'python script that renames my photos': 'python', 'a snake game in C++': 'cpp',
+      'java program for grades': 'java', 'a calculator in c': 'c', 'c# console app': 'csharp', 'make a go cli': 'go',
+      'node.js cli that counts words': 'node', 'flutter app for notes': 'dart', 'eine Konsolen-App in Kotlin': 'kotlin',
+      'website for my rust removal company': null, 'a to-go app for my cafe': null, 'website for Java Coffee': null,
+      'an on-the-go app': null, 'make a website for a bakery': null, 'darts club website': null, 'taylor swift fan site': null,
+    };
+    const wrong = Object.entries(named).filter(([t, id]) => ((L.fromText(t) || {}).id || null) !== id);
+    !wrong.length ? ok('languages: a request names its language ("in rust", "c# app"), and "rust removal" or "Java Coffee" stay websites') : bad(`languages from text: ${wrong.map(([t]) => t).join('; ')}`);
+    const proj = [[['main.py', 'README.md'], 'python'], [['Cargo.toml', 'src/main.rs'], 'rust'], [['go.mod', 'main.go'], 'go'], [['App.csproj', 'Program.cs'], 'csharp'],
+      [['package.json', 'index.js'], 'node'], [['index.html', 'style.css', 'script.js'], null], [['package.json', 'index.html', 'src/App.jsx'], null], [['src/Main.java'], 'java']];
+    const off = proj.filter(([list, id]) => ((L.fromFiles(list) || {}).id || null) !== id);
+    !off.length ? ok('languages: a project is recognised by its files (Cargo.toml, go.mod, .csproj, …), a website by its pages') : bad(`languages from files: ${off.map(([l]) => l.join(',')).join('; ')}`);
+    L.program('a discord bot that greets people') && L.program('script that renames files') && !L.program('a website for my bakery') && P.needsPlan('build a cli tool that converts csv to json', { projectFiles: 0 })
+      ? ok('languages: a script, bot or tool without a named language is a program, and gets a plan') : bad('languages: programs');
+    const samples = [
+      ['go', '# demo\n./main.go:7:2: undefined: count\n', 'main.go:7:2 undefined: count'],
+      ['rust', 'src/main.rs:3:20: error[E0425]: cannot find value `y` in this scope\nerror: could not compile', 'src/main.rs:3:20 error[E0425]: cannot find value `y` in this scope'],
+      ['csharp', 'C:\\p\\Program.cs(5,13): error CS0103: The name \'x\' does not exist in the current context [C:\\p\\App.csproj]', 'Program.cs:5:13 error CS0103: The name \'x\' does not exist in the current context'],
+      ['java', 'src/Main.java:5: error: cannot find symbol\n        foo();', 'src/Main.java:5 error: cannot find symbol'],
+      ['c', 'main.c:4:5: error: expected \';\' before \'return\'', "main.c:4:5 error: expected ';' before 'return'"],
+      ['php', 'PHP Parse error:  syntax error, unexpected end of file in main.php on line 9', 'main.php:9 syntax error, unexpected end of file'],
+      ['python', '*** Error compiling \'.\\main.py\'...\n  File ".\\main.py", line 2\n    print("hi"\n         ^\nSyntaxError: \'(\' was never closed', "main.py:2 SyntaxError: '(' was never closed"],
+    ];
+    const bent = samples.filter(([id, out, want]) => L.byId(id).parse(out, 'C:\\p')[0] !== want);
+    !bent.length ? ok('languages: compiler errors of Go, Rust, C#, Java, C, PHP and Python become "file:line message"') : bad(`compiler errors: ${bent.map(([id, out]) => `${id} -> ${L.byId(id).parse(out, 'C:\\p')[0]}`).join(' | ')}`);
+    const pdir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-py-'));
+    fs.writeFileSync(path.join(pdir, 'main.py'), 'import util\nutil.go()\n');
+    fs.writeFileSync(path.join(pdir, 'util.py'), 'def go():\n    return 1 / 0\n');
+    const tb = `Traceback (most recent call last):\n  File "${path.join(pdir, 'main.py')}", line 2, in <module>\n    util.go()\n  File "${path.join(pdir, 'util.py')}", line 2, in go\n    return 1 / 0\nZeroDivisionError: division by zero\n`;
+    const pc = L.crash(tb, pdir, L.byId('python'));
+    const rc = L.crash("thread 'main' panicked at src/main.rs:4:13:\nindex out of bounds\nnote: run with `RUST_BACKTRACE=1`", pdir, L.byId('rust'));
+    /^util\.py:2 ZeroDivisionError: division by zero\nThe last lines it printed:/.test(pc) && /panicked at src\/main\.rs:4:13/.test(rc) && H.filesIn([pc])[0] === 'util.py'
+      ? ok('languages: a crash points at the line in the project\'s own code (the innermost one for Python)') : bad(`crash: ${pc} | ${rc}`);
+    const rules = F.fileRules(true, L.byId('rust'));
+    /Cargo\.toml/.test(rules) && !/Vite project/.test(rules) && !/Plain websites/.test(rules) && /Vite project/.test(F.fileRules(true)) && /COMPLETE file content/.test(rules)
+      ? ok('languages: the model gets the rules of the language it writes, not the npm and website ones') : bad('languages: rules');
+    const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-rs-'));
+    fs.mkdirSync(path.join(rdir, 'src')); fs.mkdirSync(path.join(rdir, 'target'));
+    fs.writeFileSync(path.join(rdir, 'Cargo.toml'), '[package]\nname = "t"\n'); fs.writeFileSync(path.join(rdir, 'Cargo.lock'), 'x');
+    fs.writeFileSync(path.join(rdir, 'src', 'main.rs'), 'fn main() {}\n'); fs.writeFileSync(path.join(rdir, 'target', 'junk.rs'), '');
+    fs.writeFileSync(path.join(rdir, 'Makefile'), 'all:\n');
+    const snap = F.projectSnapshot(rdir);
+    /```rs src\/main\.rs/.test(snap.text) && /Cargo\.toml/.test(snap.text) && !/junk/.test(snap.text + snap.list) && snap.skipped.includes('Cargo.lock') && /Makefile/.test(snap.text) && F.parseInfo('makefile Makefile').file === 'Makefile'
+      ? ok('languages: the model sees the project\'s own code in any language, not lock files or build output') : bad(`languages snapshot: ${snap.list} / ${snap.skipped}`);
+    {
+      // packages the code uses but the project file doesn't list: added without the AI, in every language that has one
+      const pk = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-pkgs-'));
+      fs.mkdirSync(path.join(pk, 'n'));
+      fs.mkdirSync(path.join(pk, 'r', 'src'), { recursive: true });
+      fs.writeFileSync(path.join(pk, 'n', 'package.json'), '{"name":"x","dependencies":{"chalk":"5"}}');
+      fs.writeFileSync(path.join(pk, 'n', 'index.js'), "const fs = require('fs');\nconst chalk = require('chalk');\nimport express from 'express';\nconst a = require('./a');\n");
+      fs.writeFileSync(path.join(pk, 'r', 'Cargo.toml'), '[package]\nname = "todo-app"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\n');
+      fs.writeFileSync(path.join(pk, 'r', 'src', 'main.rs'), 'mod store;\nuse std::io;\nuse serde::Serialize;\nuse store::Store;\nuse todo_app::x;\nuse rand::Rng;\n');
+      fs.writeFileSync(path.join(pk, 'r', 'src', 'store.rs'), 'use chrono::Local;\n');
+      const nf = await L.fixProject(path.join(pk, 'n'), L.byId('node'), ['index.js', 'package.json']);
+      const rf = await L.fixProject(path.join(pk, 'r'), L.byId('rust'), ['src/main.rs', 'src/store.rs', 'Cargo.toml']);
+      const nDeps = Object.keys(JSON.parse(fs.readFileSync(path.join(pk, 'n', 'package.json'), 'utf8')).dependencies).join();
+      const rDeps = fs.readFileSync(path.join(pk, 'r', 'Cargo.toml'), 'utf8');
+      const again = (await L.fixProject(path.join(pk, 'r'), L.byId('rust'), ['src/main.rs', 'src/store.rs', 'Cargo.toml'])).length;
+      nf.length === 1 && nDeps === 'chalk,express' && rf.length === 1 && /rand = "\*"/.test(rDeps) && /chrono = "\*"/.test(rDeps) && !/store|todo_app|std/.test(rDeps.split('[dependencies]')[1]) && !again
+        ? ok('packages: Node and Rust code that uses a package missing from package.json or Cargo.toml gets it added, once') : bad(`packages: ${nDeps} | ${rDeps}`);
+      if (L.tool(L.byId('python'))) {
+        fs.mkdirSync(path.join(pk, 'p'));
+        fs.writeFileSync(path.join(pk, 'p', 'main.py'), 'import os, json\nimport flask\nfrom bs4 import BeautifulSoup\nimport helpers\nfrom . import y\n');
+        fs.writeFileSync(path.join(pk, 'p', 'helpers.py'), 'x = 1\n');
+        fs.writeFileSync(path.join(pk, 'p', 'requirements.txt'), 'requests\n');
+        const pf = await L.fixProject(path.join(pk, 'p'), L.byId('python'), ['main.py', 'helpers.py', 'requirements.txt']);
+        fs.readFileSync(path.join(pk, 'p', 'requirements.txt'), 'utf8') === 'requests\nflask\nbeautifulsoup4\n' && pf.length === 1
+          ? ok('packages: Python imports missing from requirements.txt are added under their pip names (bs4 is beautifulsoup4)') : bad(`packages python: ${fs.readFileSync(path.join(pk, 'p', 'requirements.txt'), 'utf8')}`);
+      }
+      /command-line app stays a command-line app/.test(L.planNote(L.byId('python'))) ? ok('languages: the planner keeps a command-line program a command-line program') : bad('planNote');
+    }
+    const engines = { 'add a double jump to my unity game': 'unity', 'a roblox obby with checkpoints': 'roblox', 'unreal engine c++ character': 'unreal', 'godot platformer': 'godot', 'love2d game': 'lua', 'church unity website': null };
+    const eng = Object.entries(engines).filter(([t, id]) => ((L.fromText(t) || {}).id || null) !== id);
+    const engFiles = [[['Assets/Scripts/Player.cs', 'Assembly-CSharp.csproj', 'ProjectSettings/ProjectVersion.txt'], 'unity'], [['MyGame.uproject', 'Source/MyGame/Hero.cpp'], 'unreal'], [['default.project.json', 'src/server/main.server.luau'], 'roblox'], [['project.godot', 'player.gd'], 'godot'], [['lib/a.ex', 'lib/b.ex', 'mix.exs'], 'other']];
+    const engOff = engFiles.filter(([list, id]) => ((L.fromFiles(list) || {}).id || null) !== id);
+    !eng.length && !engOff.length && /\.meta files/.test(F.fileRules(false, L.byId('unity'))) && /GENERATED_BODY/.test(F.fileRules(false, L.byId('unreal'))) && /never trust the client/.test(F.fileRules(false, L.byId('roblox')))
+      ? ok('engines: Unity, Unreal, Roblox, Godot and LÖVE projects are recognised and get their engine\'s rules; other languages keep to what the project does') : bad(`engines: ${eng.map(([t]) => t)} ${engOff.map(([l]) => l.join(','))}`);
+    const udir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-unity-'));
+    for (const p of ['Assets/Scripts', 'ProjectSettings', 'Library/ScriptAssemblies', 'Temp']) fs.mkdirSync(path.join(udir, p), { recursive: true });
+    fs.writeFileSync(path.join(udir, 'Assets/Scripts/Player.cs'), 'public class Player : MonoBehaviour {\n    void Jump() {}\n}\n');
+    fs.writeFileSync(path.join(udir, 'Assets/Scripts/Player.cs.meta'), 'guid: 1');
+    fs.writeFileSync(path.join(udir, 'Assets/hero.png'), 'png');
+    fs.writeFileSync(path.join(udir, 'Library/ScriptAssemblies/x.cs'), 'junk');
+    fs.writeFileSync(path.join(udir, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: 2022.3.0f1');
+    const ulist = F.listProject(udir, 100);
+    ulist.includes('Assets/Scripts/Player.cs') && !ulist.some((x) => /\.meta$|\.png$|^Library|^Temp/.test(x)) && L.fromFiles(ulist).id === 'unity'
+      ? ok('engines: Unity\'s Library and Temp folders, .meta files and images are never listed or sent to the model') : bad(`engines listing: ${ulist}`);
+    // a big project: what matters for the request in full, a map of the rest, and READ / SEARCH for more
+    const big = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-big-'));
+    fs.mkdirSync(path.join(big, 'src'));
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(big, 'src', `module${i}.py`), `class Thing${i}:\n    def run(self):\n        return ${i}\n${'# filler line\n'.repeat(60)}`);
+    fs.writeFileSync(path.join(big, 'src', 'inventory.py'), 'class Inventory:\n    def add_item(self, item):\n        self.items.append(item)\n');
+    const bs = F.projectSnapshot(big, 6000, null, 'the inventory add_item crashes when the bag is full');
+    const firstShown = (bs.text.match(/^```\w+ (\S+)/m) || [])[1];
+    const lk = F.lookups('Let me look first.\nREAD src/module7.py\nSEARCH return 12\n```py\nREAD not this\n```');
+    const lr = F.lookUp(big, lk);
+    bs.big && firstShown === 'src/inventory.py' && /Project map[\s\S]*class Thing\d+/.test(bs.text) && bs.text.length <= 6000 && lk.length === 2 && /class Thing7/.test(lr.text) && /src\/module12\.py:3: return 12/.test(lr.text)
+      ? ok('big projects: the file the request is about comes in full, the rest as a map of what each declares, and READ/SEARCH fetch more') : bad(`big project: ${firstShown} ${bs.text.length} ${JSON.stringify(lk)}`);
+    {
+      fs.writeFileSync(path.join(big, 'src', 'long.py'), Array.from({ length: 400 }, (_, i) => (i % 50 === 0 ? `def step_${i}(x):` : `    x += ${i}`)).join('\n'));
+      fs.writeFileSync(path.join(big, 'src', 'engine.py'), `${'# padding line for a long file\n'.repeat(150)}# blows up when the core runs too hot\ndef explode_reactor(core):\n    core.temperature = 9000\n    return "boom"\n${'# more padding\n'.repeat(100)}`);
+      const ex = F.projectSnapshot(big, 6000, null, 'where does the reactor explode?');
+      /^Where the words of the request appear[\s\S]*src\/engine\.py, lines \d+-\d+ \(part of a longer file\):\n```\n[\s\S]*# blows up[\s\S]*def explode_reactor\(core\):[\s\S]*return "boom"\n```/.test(ex.text)
+        ? ok('big projects: the code around the request\'s rare words comes first, even from a file too long to show whole') : bad(`excerpts: ${ex.text.slice(0, 400)}`);
+      const part = F.lookUp(big, F.lookups('READ src/long.py 51-53\nREAD long.py'), 3000);
+      /src\/long\.py lines 51-53 of 400:\n```\n {3}51 {2}def step_50\(x\):\n {3}52 {6}x \+= 51/.test(part.text) && /has 400 lines, too long[\s\S]* {2}351 {2}def step_350\(x\)/.test(part.text) && part.text.length < 3500
+        ? ok('big projects: READ gives part of a long file by line numbers, and a long file by itself as a map of where everything is') : bad(`READ ranges: ${part.text.slice(0, 300)}`);
+    }
+    {
+      const stuck = `Here it is:\n\`\`\`js\nconst re = /^usage: ${' .+? [-a-z]+'.repeat(400)}`;
+      const map = `level = [\n${'  [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\n'.repeat(80)}]`;
+      const cutAt = F.loopStart(stuck);
+      cutAt > 0 && cutAt < 80 && F.loopStart(map) === -1 && F.loopStart('short') === -1
+        ? ok('answers: a model stuck repeating itself is stopped where the loop starts; a long tile map is not a loop') : bad(`loop: ${cutAt} ${F.loopStart(map)}`);
+    }
+    JSON.stringify(F.outline('UCLASS()\nclass G_API AHero : public ACharacter\n{\n    void Dash(float Power);\n    return Foo(x);\n', 30, 'Hero.h')) === '["UCLASS()","class G_API AHero : public ACharacter","void Dash(float Power)"]' && F.outline('def a():\nx = { type: 1 }\nmodule.exports = {}\n').length === 1
+      ? ok('big projects: the map lists declarations in Python, C++ headers and more, not ordinary lines') : bad('outline');
+    // the Run tab: steps run in order, a failing program is reported with what it printed
+    vscodeStub.window.createTerminal = (o) => { o.pty.open(); return { show() {}, dispose() {} }; };
+    vscodeStub.ThemeIcon = class {};
+    vscodeStub.EventEmitter = vscodeStub.EventEmitter || class { constructor() { this.fns = []; this.event = (f) => this.fns.push(f); } fire(x) { this.fns.forEach((f) => f(x)); } dispose() {} };
+    const R = require(path.join(ai, 'src', 'runner.js'));
+    let marked = false;
+    let url = '';
+    const r1 = await R.run(rdir, [{ mkdir: 'build' }, [process.execPath, '-e', 'console.log("prepared")'], { done: () => { marked = true; } }, [process.execPath, '-e', 'console.log("listening on http://127.0.0.1:8123"); console.error("boom"); process.exit(3)']], { onUrl: (u) => { url = u; } });
+    r1.code === 3 && r1.last && /prepared[\s\S]*boom/.test(r1.output) && marked && fs.existsSync(path.join(rdir, 'build')) && url === 'http://127.0.0.1:8123'
+      ? ok('run: prepares, then runs the program; its exit code, output and server address come back') : bad(`run: ${JSON.stringify({ code: r1.code, last: r1.last, marked, url })}`);
+    const r2 = await R.run(rdir, [[process.execPath, '-e', 'process.exit(1)'], [process.execPath, '-e', 'console.log("never")']]);
+    r2.code === 1 && !r2.last && !/never/.test(r2.output) ? ok('run: a failing preparation step stops before the program') : bad('run: failed step');
+    {
+      // a command-line program started without arguments prints its usage: that asks for arguments, it is no crash;
+      // a line typed in the Run tab afterwards runs it again with them
+      let pty = null;
+      const keep = vscodeStub.window.createTerminal;
+      vscodeStub.window.createTerminal = (o) => { pty = o.pty; o.pty.open(); return { show() {}, dispose() {} }; };
+      const udir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-args-'));
+      let again = null;
+      const prog = [process.execPath, '-e', 'const a = process.argv.slice(1); if (!a.length) { console.log("Usage: todo <command> [args]"); process.exit(1); } console.log("got " + JSON.stringify(a));'];
+      const r3 = await R.run(udir, [prog], { onRerun: (x) => { again = x; } });
+      pty.handleInput('add "buy milk"\r');
+      for (let i = 0; i < 50 && !again; i++) await new Promise((res) => setTimeout(res, 100));
+      vscodeStub.window.createTerminal = keep;
+      const usageOk = L.usage(r3.output) === 'Usage: todo <command> [args]' && !L.usage('Traceback (most recent call last):\n  File "a.py"\nusage: x') && !L.usage('hello');
+      r3.code === 1 && r3.last && usageOk && again && again.code === 0 && /got \["add","buy milk"\]/.test(again.output)
+        && JSON.stringify(R.withArgs(['cargo', 'run', '--quiet'], ['list'])) === '["cargo","run","--quiet","--","list"]'
+        ? ok('run: a program that prints its usage asks for arguments, and a line typed in the Run tab runs it with them') : bad(`run args: ${JSON.stringify({ r3: r3.code, usageOk, again })}`);
+    }
+    // a real compiler, when this PC has one
+    const pyTool = L.tool(L.byId('python'));
+    if (pyTool) {
+      fs.writeFileSync(path.join(pdir, 'util.py'), 'def go(:\n    pass\n');
+      const pe = await L.checkProject(pdir, L.byId('python'), ['main.py', 'util.py']);
+      fs.writeFileSync(path.join(pdir, 'util.py'), 'def go():\n    pass\n');
+      const pf = await L.checkProject(pdir, L.byId('python'), ['main.py', 'util.py']);
+      pe && pe.length === 1 && /^util\.py:1 SyntaxError/.test(pe[0]) && pf && !pf.length ? ok('languages: Python on this PC finds a syntax error, and passes the fixed file') : bad(`python check: ${pe} / ${pf}`);
+    } else ok('languages: Python check skipped (not installed here)');
   }
   // ---------- dev server runner (fake "npm run dev" that prints a Vite-style URL) ----------
   {

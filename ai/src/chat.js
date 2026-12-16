@@ -21,6 +21,8 @@ const website = require('./website');
 const hints = require('./hints');
 const autofix = require('./autofix');
 const stats = require('./stats');
+const langs = require('./langs');
+const runner = require('./runner');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
@@ -523,6 +525,7 @@ class ChatViewProvider {
       case 'file': return this.fileAction(m);
       case 'undoAll': return this.undoAll(m.runId);
       case 'preview': return this.openPreview(m.runId);
+      case 'run': return this.runProgram(m.runId);
       case 'projects': return this.pushProject();
       case 'pickFolder': return this.pickFolder();
       case 'openProject': return this.openProject(String(m.root || ''));
@@ -574,7 +577,27 @@ class ChatViewProvider {
   websiteWork(snap) {
     if (this.plan && this.plan.web) return true;
     if (planner.isWebsite(this.lastUserText())) return true;
-    return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !snap.list.some((f) => /\.(py|go|rs|java|cs)$/i.test(f));
+    return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !langs.fromFiles(snap.list);
+  }
+
+  /**
+   * The language a program is written in, when it isn't a website: what the project's files already are, else what
+   * the request names, else Python (or Node) for a script, bot or tool. null for web work.
+   */
+  langFor(root, text = this.lastUserText()) {
+    if (this.plan && this.plan.lang) return langs.byId(this.plan.lang);
+    const list = root ? files.listProject(root, 300) : [];
+    const onDisk = langs.fromFiles(list);
+    if (onDisk) return onDisk;
+    const named = langs.fromText(text);
+    if (named) return named;
+    if (list.length >= 3 || planner.isWebsite(text) || !langs.program(text)) return null;
+    return langs.tool(langs.byId('python')) || !langs.tool(langs.byId('node')) ? langs.byId('python') : langs.byId('node');
+  }
+
+  /** Compilers and the programs Glazecode built only run in a trusted folder, and only while autoRun is on. */
+  mayRun() {
+    return vscode.workspace.isTrusted && vscode.workspace.getConfiguration('glazecode').get('agent.autoRun', true);
   }
 
   canRun() {
@@ -611,6 +634,43 @@ class ChatViewProvider {
     await preview.show(vscode.Uri.file(files.safeJoin(run.root, html)), this.context, run.root);
   }
 
+  /** The Run button: prepare and start the program in its own terminal tab. If it crashes, "Fix it" sends the crash to the model. */
+  async runProgram(runId, args = []) {
+    const run = this.runs.get(runId);
+    const root = (run && run.root) || this.root();
+    if (!root) return;
+    const lang = this.langFor(root);
+    if (!lang || !lang.run) return runId ? this.openPreview(runId) : this.post({ type: 'notice', text: lang ? `Glazecode can't run ${lang.name} projects itself: ${lang.rules[lang.rules.length - 1]}` : 'There is no program here to run yet. For a website, open the preview instead.' });
+    const status = (text, extra = {}) => this.post({ type: 'devStatus', runId, key: 'run', text, ...extra });
+    if (!this.mayRun()) return status('trust this folder (and keep glazecode.agent.autoRun on) to run programs', { error: true });
+    const tool = langs.tool(lang);
+    if (!tool) return status(`${lang.name} isn't installed on this PC: ${lang.install}`, { error: true });
+    const ctx = { root, tool, files: langs.sources(files.listProject(root, 300)) };
+    const cmd = lang.run(ctx) && runner.withArgs(lang.run(ctx), args);
+    if (!cmd) return status(`couldn't find where the program starts (${lang.rules[0].split(':')[0]})`, { error: true });
+    for (const x of await langs.fixProject(root, lang, ctx.files.concat(files.listProject(root, 300).filter((f) => f === 'requirements.txt')))) {
+      stats.count(`autofix.${x.kind}`);
+      this.post({ type: 'notice', text: `Fixed without the AI: ${x.rel} ${x.what}.` });
+    }
+    stats.count(`run.${lang.id}`);
+    status(`running ${langs.show(cmd.map((a) => (path.isAbsolute(a) ? path.relative(root, a) : a)))}… (type in the Run tab when it asks for input)`);
+    const done = (r) => {
+      if (r.stopped) return status('stopped', { ok: true });
+      if (!r.code) return status(`the program finished without errors${r.args ? ` (with ${r.args.join(' ')})` : ''}`, { ok: true });
+      // a command-line program started without what it needs prints how to use it: that is not a crash
+      const usage = r.last && langs.usage(r.output);
+      if (usage) return status(`it wants arguments: ${usage}. Type them in the Run tab and press Enter.`, { ok: true });
+      const built = r.last ? [] : lang.parse(r.output, root).slice(0, 10);
+      const errs = r.last ? [langs.crash(r.output, root, lang)] : built.length ? built : [`${langs.show(r.failedStep)} failed:\n${langs.tailLines(r.output, 20)}`];
+      if (r.args) errs[0] = `Run with the arguments ${r.args.join(' ')}:\n${errs[0]}`;
+      this.crashed = { root, errs };
+      stats.count(`run.${lang.id}.crashed`);
+      status(r.last ? `the program stopped with an error (exit code ${r.code})` : 'it could not be built or prepared', { error: true });
+      this.post({ type: 'runFailed', runId, text: errs[0].split('\n').filter((l) => !/^Run with the arguments/.test(l))[0] || errs[0] });
+    };
+    done(await runner.run(root, [...(lang.prepare ? lang.prepare(ctx) : []), cmd], { env: lang.env, onUrl: (u) => preview.showUrl(u, this.context, root), onRerun: done }));
+  }
+
   openPreview(runId) {
     const run = this.runs.get(runId) || { root: this.root(), files: new Map(), text: '', id: runId };
     if (!run.root) return;
@@ -644,10 +704,75 @@ class ChatViewProvider {
   async undoAll(runId) {
     const run = this.runs.get(runId);
     if (!run) return;
+    // moves and deletes first, newest first, so the written files are back where they were before they are undone
+    for (const undo of (run.ops || []).reverse()) { try { await undo(); } catch (e) { this.post({ type: 'notice', text: `Could not undo: ${e.message}` }); } }
+    run.ops = [];
     for (const st of run.files.values()) {
       if (await agent.undo(st.full)) this.post({ type: 'fileState', runId, path: st.rel, status: 'undone' });
     }
     preview.refresh();
+  }
+
+  /** How many READ/SEARCH rounds have run since the user's last message (they stop at 4). */
+  lookupsInARow() {
+    let n = 0;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.kind === 'lookup') n++;
+      else if (m.role === 'user') break;
+    }
+    return n;
+  }
+
+  /**
+   * Moves, renames, deletes and new folders from the answer's ```files block, inside the project only.
+   * Nothing is overwritten; what is deleted is kept in memory (and in the trash) so undo all brings it back.
+   */
+  async applyFileOps(run, ops) {
+    if (!ops.length) return [];
+    const root = run.root;
+    const uri = (rel) => vscode.Uri.file(files.safeJoin(root, rel));
+    const done = [];
+    const notes = [];
+    run.ops = run.ops || [];
+    const snapshot = (full, rel, out) => {
+      const st = fsp.statSync(full);
+      if (st.isDirectory()) { for (const n of fsp.readdirSync(full)) snapshot(path.join(full, n), `${rel}/${n}`, out); return; }
+      if (out.length > 500 || st.size > 20e6) throw new Error('too big to keep a copy for undo');
+      out.push({ rel, data: fsp.readFileSync(full) });
+    };
+    for (const o of ops) {
+      try {
+        if (o.op === 'move') {
+          const from = files.safeJoin(root, o.from);
+          const to = files.safeJoin(root, o.to);
+          if (!fsp.existsSync(from)) { notes.push(`${o.from} is not there`); continue; }
+          if (fsp.existsSync(to)) { notes.push(`${o.to} already exists, so ${o.from} stayed`); continue; }
+          fsp.mkdirSync(path.dirname(to), { recursive: true });
+          await vscode.workspace.fs.rename(uri(o.from), uri(o.to), { overwrite: false });
+          run.ops.push(() => vscode.workspace.fs.rename(uri(o.to), uri(o.from), { overwrite: false }));
+          done.push(`moved ${o.from} to ${o.to}`);
+        } else if (o.op === 'delete') {
+          const full = files.safeJoin(root, o.path);
+          if (path.resolve(full) === path.resolve(root)) { notes.push('the project folder itself is never deleted'); continue; }
+          if (!fsp.existsSync(full)) continue;
+          const copy = [];
+          snapshot(full, o.path, copy);
+          for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (t.input instanceof vscode.TabInputText && (t.input.uri.fsPath === full || t.input.uri.fsPath.startsWith(full + path.sep))) await vscode.window.tabGroups.close(t, true);
+          await vscode.workspace.fs.delete(uri(o.path), { recursive: true, useTrash: true });
+          run.ops.push(async () => { for (const f of copy) { const p = files.safeJoin(root, f.rel); fsp.mkdirSync(path.dirname(p), { recursive: true }); if (!fsp.existsSync(p)) fsp.writeFileSync(p, f.data); } });
+          done.push(`deleted ${o.path}`);
+        } else if (o.op === 'mkdir') {
+          const full = files.safeJoin(root, o.path);
+          if (fsp.existsSync(full)) continue;
+          fsp.mkdirSync(full, { recursive: true });
+          run.ops.push(async () => { try { fsp.rmdirSync(full); } catch { /* not empty anymore: keep it */ } });
+          done.push(`created the folder ${o.path}`);
+        }
+      } catch (e) { notes.push(`${o.op} ${o.path || o.from}: ${e.message}`); }
+    }
+    if (done.length || notes.length) this.post({ type: 'notice', text: `${done.length ? `Files: ${done.join('; ')}.` : ''}${notes.length ? ` Left alone: ${notes.join('; ')}.` : ''}`.trim() });
+    return done;
   }
 
   async attach() {
@@ -669,10 +794,11 @@ class ChatViewProvider {
 
   async send(text, opts = {}) {
     if (this.busy || !text.trim()) return;
-    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team)\b\s*([\s\S]*)$/i);
+    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team|run)\b\s*([\s\S]*)$/i);
     if (cmd) {
       const name = cmd[1].toLowerCase();
       if (name === 'compact') return this.compact(cmd[2].trim());
+      if (name === 'run') return this.runProgram(null, runner.words(cmd[2].trim()));
       if (name === 'clear' || name === 'new') return this.clear();
       return this.setMode(name);
     }
@@ -680,6 +806,12 @@ class ChatViewProvider {
     if (ext && extapi.command(ext[1])) return this.runExtensionCommand(extapi.command(ext[1]), ext[2].trim());
     const c = providers.config();
     if (!c.chatModel) { this.post({ type: 'error', message: 'No model connected yet.', configure: true }); return; }
+    const lang = this.currentMode().base === 'agent' ? this.langFor(this.root(), text) : null;
+    this.toldMissing = this.toldMissing || new Set();
+    if (lang && !lang.engine && (lang.tools || []).length && !langs.tool(lang) && !this.toldMissing.has(lang.id)) {
+      this.toldMissing.add(lang.id);
+      this.post({ type: 'notice', text: `${lang.name} isn't installed on this PC, so Glazecode can write the code but can't check or run it. Install it from ${lang.install} and restart Glazecode.` });
+    }
     if (/\b(react|vite|vue|svelte|next\.?js)\b/i.test(text) && !devserver.npmAvailable() && !this.toldNoNode) {
       this.toldNoNode = true;
       this.post({ type: 'notice', text: 'Node.js isn\'t installed, so React will run from a CDN without a build step. Install Node.js LTS from nodejs.org and restart Glazecode to get real Vite projects.' });
@@ -730,14 +862,15 @@ class ChatViewProvider {
 
   /** Ask the model for a short plan, then build it one step at a time. */
   async makePlan(goal) {
-    if (planner.isWebsite(goal) && !this.currentMode().team) return this.makeWebsitePlan(goal);
-    this.plan = { goal, steps: [], index: -1, state: 'planning' };
+    const lang = this.langFor(this.root(), goal);
+    if (planner.isWebsite(goal) && !lang && !this.currentMode().team) return this.makeWebsitePlan(goal);
+    this.plan = { goal, steps: [], index: -1, state: 'planning', lang: lang && lang.id };
     this.post({ type: 'planStart' });
     const ctl = new AbortController();
     this.busy = ctl;
     let text = '';
     let failed = null;
-    const env = this.canRun()
+    const env = lang ? langs.planNote(lang) : this.canRun()
       ? 'The project will use Vite + React with npm (Glazecode runs npm install and the dev server itself).'
       : 'npm is not available: plain HTML/CSS/JS files that open directly in a browser (React from a CDN only if asked).';
     try {
@@ -769,7 +902,7 @@ class ChatViewProvider {
       this.post({ type: 'planCancel', note: failed ? `Couldn't make a plan (${failed.message.split('\n')[0]}), building it in one go.` : 'Small enough to build in one go.' });
       return this.answer(0);
     }
-    this.plan = { goal, steps: steps.map((t) => ({ text: t, status: 'todo' })), index: 0, state: 'running' };
+    this.plan = { goal, steps: steps.map((t) => ({ text: t, status: 'todo' })), index: 0, state: 'running', lang: lang && lang.id };
     this.messages.push({ role: 'assistant', content: `Plan:\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`, kind: 'plan' });
     this.save();
     this.postPlan();
@@ -953,6 +1086,8 @@ class ChatViewProvider {
     let requestId;
     let finish = null;
     let failed = null;
+    let looped = false;
+    let loopCheck = 0;
     let lastSave = Date.now();
     const started = Date.now();
     const runId = ++this.runSeq;
@@ -988,9 +1123,12 @@ class ChatViewProvider {
     // a repair sees the whole of every file its errors name, even ones outside this step
     const asked = this.messages[this.messages.length - 1];
     if (only && asked && asked.kind === 'repair') only = [...new Set([...only, ...hints.filesIn(asked.errors)])];
-    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only) : null;
+    // what the work is about: a big project shows the files that matter for it in full
+    const step = p && p.state === 'running' && p.steps[p.index];
+    const focus = [this.lastUserText(), step && step.text, asked && asked.kind === 'repair' ? (asked.errors || []).join('\n') : '', ...this.hintFiles().map((h) => h.rel)].filter(Boolean).join('\n');
+    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only, focus) : null;
     const projectInfo = snap
-      ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}`
+      ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}${snap.big ? '\nThis project is too big to show whole. When you need code that is not shown in full, first reply with ONLY lines "READ path/to/file", "READ path/to/file 120-200" (a part of a long file) or "SEARCH some text" (up to 8, nothing else); Glazecode answers with the files, parts and matching lines with their line numbers, and then you do the task. Never guess what an unseen file contains.' : ''}`
       : ask ? 'No project folder is open.' : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
     const tongue = welcome.answerLanguage();
     const own = (tongue ? `\n\nWrite your answers in ${tongue} unless the user writes in another language.` : '') + (mode.agent && mode.agent.instructions ? `\n\nThe user's "${mode.agent.name}" agent adds these instructions:\n${mode.agent.instructions}` : '');
@@ -999,7 +1137,7 @@ class ChatViewProvider {
       for await (const d of providers.streamChat({
         model: target.model,
         server: target.server,
-        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun())}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${own}\n\n${projectInfo}`,
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun(), this.langFor(projectRoot))}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${own}\n\n${projectInfo}`,
         messages: this.apiMessages(),
         purpose: 'chat',
         signal: ctl.signal,
@@ -1007,14 +1145,21 @@ class ChatViewProvider {
         onFinish: (r) => { finish = r; },
       })) {
         reply += d;
+        // a small model can get stuck writing the same thing forever: stop it there
+        if (reply.length - loopCheck > 300) {
+          loopCheck = reply.length;
+          const at = files.loopStart(reply);
+          if (at >= 0) { looped = true; reply = reply.slice(0, at); ctl.abort(); break; }
+        }
         this.post({ type: 'delta', text: d });
         run.update(reply);
         if (Date.now() - lastSave > 2000) { lastSave = Date.now(); this.save(reply); }
       }
-    } catch (e) { failed = e; }
+    } catch (e) { if (!looped) failed = e; }
     this.busy = null;
 
     reply = stripThink(reply);
+    if (looped) this.post({ type: 'notice', text: 'The model started repeating the same text over and over, so Glazecode stopped it there and cut the repeats. Ask again in other words, or pick a bigger model for this.' });
     const stopped = !!failed && failed.name === 'AbortError';
     // Server down or overloaded before anything arrived: wait and try again (10s, 30s, 60s).
     if (failed && !stopped && !reply && failed.retryable && this.netRetries < 3) {
@@ -1030,14 +1175,18 @@ class ChatViewProvider {
     }
     if (reply) this.netRetries = 0;
     const dropped = !!failed && !stopped && !!reply && !providers.isAuthError(failed) && !(failed instanceof providers.NotConfiguredError);
-    const cut = (!failed && finish === 'length') || dropped;
+    const cut = (!failed && !looped && finish === 'length') || dropped;
     const autoGo = cut && round < 3 && cfg.get('agent.autoContinue', true);
-    const interrupted = !!reply && (!!failed || cut);
+    const interrupted = !!reply && (!!failed || cut || looped);
     const changed = reply ? await run.finish(reply).catch(() => []) : [];
     if (reply) this.messages.push({ role: 'assistant', content: reply, interrupted });
+    const ops = reply && !ask && !failed && !stopped && run.root ? await this.applyFileOps(run, files.fileOps(reply)) : [];
     this.save();
     this.post({ type: 'done', requestId, ms: Date.now() - started, model: usedModel, stopped, interrupted: interrupted && !autoGo, reason: dropped ? 'connection lost' : cut ? 'token limit' : stopped ? 'stopped' : failed ? 'connection lost' : '' });
-    if (changed.length) this.post({ type: 'agentDone', runId, files: changed, root: run.root, inWorkspace: !!(vscode.workspace.workspaceFolders || []).length });
+    if (changed.length || ops.length) {
+      const lang = this.langFor(run.root);
+      this.post({ type: 'agentDone', runId, files: changed, ops: ops.length, root: run.root, inWorkspace: !!(vscode.workspace.workspaceFolders || []).length, run: lang && lang.run ? lang.name : '' });
+    }
 
     if (failed && !stopped && !(dropped && autoGo)) {
       this.lastOutcome = 'failed';
@@ -1049,6 +1198,18 @@ class ChatViewProvider {
     if (autoGo) {
       this.post({ type: 'notice', text: dropped ? `The connection to the model dropped (${failed.message.split('\n')[0]}), continuing where it stopped…` : 'The answer hit the model\'s token limit, continuing where it stopped…' });
       return this.continueAnswer(round + 1);
+    }
+    // the model asked to see more of a big project first (READ / SEARCH): answer, and let it go on
+    if (!stopped && !interrupted && !changed.length && !ops.length && projectRoot && this.lookupsInARow() < 4) {
+      const asks = files.lookups(reply);
+      if (asks.length) {
+        const found = files.lookUp(projectRoot, asks, Math.max(8000, cfg.get('maxContextChars', 24000) * 0.6));
+        const display = `looked at ${found.names.join(', ')}`;
+        this.messages.push({ role: 'user', content: `${found.text}\n\nThat is what you asked for. Now do the task (ask for more the same way only if you really need it).`, display, kind: 'lookup', errors: found.names });
+        this.post({ type: 'user', text: display, kind: 'lookup', errors: found.names });
+        this.save();
+        return this.answer(round);
+      }
     }
     this.lastOutcome = stopped ? 'stopped' : interrupted ? 'cut' : 'ok';
     if (stopped || !run.root) return;
@@ -1084,7 +1245,8 @@ class ChatViewProvider {
     const errs = [];
     if (run.devError) errs.push(`npm / dev server: ${run.devError}`);
     const uris = [...run.files.values()].map((s) => s.uri);
-    for (const fp of files.listProject(root, 150)) if (/\.(jsx?|tsx?|mjs|css|json|html?)$/i.test(fp)) uris.push(vscode.Uri.file(path.join(root, fp)));
+    const list = files.listProject(root, 300);
+    for (const fp of list) if (langs.isCode(fp) && !files.LOCK.test(fp)) uris.push(vscode.Uri.file(path.join(root, fp)));
     const seen = new Set();
     for (const uri of uris) {
       if (seen.has(uri.fsPath)) continue;
@@ -1096,6 +1258,16 @@ class ChatViewProvider {
         errs.push(`${path.relative(root, uri.fsPath).replace(/\\/g, '/')}:${dg.range.start.line + 1}:${dg.range.start.character + 1} ${dg.message}`);
       }
     }
+    // a program in another language: what its compiler says (nothing runs, it only compiles)
+    const lang = this.langFor(root);
+    run.unchecked = null;
+    if (lang) {
+      const found = this.mayRun() ? await langs.checkProject(root, lang, list) : null;
+      if (found) errs.push(...found);
+      // nothing here could compile it: say so instead of "no errors"
+      else run.unchecked = lang;
+    }
+    if (this.crashed && this.crashed.root === root) { errs.push(...this.crashed.errs); this.crashed = null; }
     errs.push(...preview.takeErrors().map((e) => `Browser console: ${e}`));
     errs.push(...devserver.errorsSince(root, since).map((e) => `Dev server: ${e}`));
     if (!errs.length && load === 'empty' && files.listProject(root, 150).some((x) => /\.(jsx|tsx|vue|svelte)$/.test(x))) {
@@ -1126,7 +1298,9 @@ class ChatViewProvider {
     for (const e of errs) stats.count(`error.${hints.kind(e)}`);
     if (!errs.length) {
       if (this.repairAttempt) stats.count(`repair-loop.fixed-after.${this.repairAttempt}`);
-      status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : 'checked: no errors found', { ok: true });
+      const u = run.unchecked;
+      const unchecked = u && (u.engine ? `${u.name} compiles the scripts itself: switch back to it to see if they build` : !this.mayRun() ? `not compiled: trust this folder to let Glazecode check ${u.name} code` : (u.tools || []).length ? `not compiled: ${u.name} isn't installed on this PC` : 'not compiled: Glazecode has no compiler for this language');
+      status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : unchecked ? `written. ${unchecked}` : 'checked: no errors found', { ok: true });
       this.repairAttempt = 0;
       this.rememberGood(run.root);
       return;
@@ -1157,7 +1331,8 @@ class ChatViewProvider {
       return;
     }
     // mistakes with only one right fix: fixed here, then checked again, before the model is asked
-    const fixedHere = autofix.fixProject(run.root);
+    const runLang = this.langFor(run.root);
+    const fixedHere = [...autofix.fixProject(run.root), ...(runLang && (runLang.id !== 'python' || this.mayRun()) ? await langs.fixProject(run.root, runLang, files.listProject(run.root, 300)) : [])];
     if (fixedHere.length) {
       for (const x of fixedHere) stats.count(`autofix.${x.kind}`);
       this.post({ type: 'notice', text: `Fixed without the AI: ${fixedHere.map((x) => `${x.rel} ${x.what}`).join('; ')}.` });
@@ -1185,7 +1360,7 @@ class ChatViewProvider {
     const map = new Map();
     const open = new Map((Array.isArray(vscode.workspace.textDocuments) ? vscode.workspace.textDocuments : []).map((d) => [path.normalize(d.uri.fsPath).toLowerCase(), d]));
     for (const rel of files.listProject(root, 150)) {
-      if (!/\.(jsx?|tsx?|mjs|css|json|html?)$/i.test(rel) || /(^|\/)package-lock\.json$/.test(rel)) continue;
+      if (!langs.isCode(rel) || files.LOCK.test(rel)) continue;
       const full = path.join(root, rel);
       const doc = open.get(path.normalize(full).toLowerCase());
       try { map.set(rel, doc ? doc.getText() : fsp.readFileSync(full, 'utf8')); } catch { /* gone meanwhile */ }
@@ -1227,7 +1402,7 @@ class ChatViewProvider {
   async repairWith(root, errs, { same = false } = {}) {
     const n = this.repairAttempt;
     const display = `auto-repair ${n}/${MAX_REPAIRS} · ${errs.length} error${errs.length === 1 ? '' : 's'}`;
-    const content = `${same ? 'Your last change did not fix it: exactly the same errors came back, so the cause is somewhere else. Do not write the same file again; look at the file and line each error names.\n\n' : ''}Glazecode ran the project and found these errors:\n\n${hints.explain(errs, root)}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to package.json.`;
+    const content = `${same ? 'Your last change did not fix it: exactly the same errors came back, so the cause is somewhere else. Do not write the same file again; look at the file and line each error names.\n\n' : ''}Glazecode ran the project and found these errors:\n\n${hints.explain(errs, root)}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to the project's package list (package.json, requirements.txt, Cargo.toml, go.mod, the .csproj).`;
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
     this.messages.push({ role: 'user', content, display, kind: 'repair', errors: errs });
     this.post({ type: 'user', text: display, kind: 'repair', errors: errs });

@@ -3,7 +3,7 @@
 'use strict';
 
 const BUILD = /\b(make|build|create|generate|code|write|develop|design|set ?up|want|need|would like|erstell\w*|mach\w*|bau\w*|programmier\w*|entwickl\w*|möchte|brauche|will|sprav\w*|urob\w*|vytvor\w*|naprogramuj\w*|chcem|chcel\w*|potrebujem|chci|potřebuj\w*|vytvoř\w*|zrób|zrob\w*|stwórz|chcę|potrzebuj\w*)(?=\s|$|[,.!])/i;
-const THING = /\b(web ?site|site|web ?app|app|application|page|landing|portfolio|shop|store|game|dashboard|blog|project|tool|clone|webseite|seite|spiel|anwendung|projekt)\b/i;
+const THING = /\b(web ?site|site|web ?app|app|application|page|landing|portfolio|shop|store|game|dashboard|blog|project|tool|clone|program|script|cli|bot|api|server|backend|library|webseite|seite|spiel|anwendung|projekt|programm|skript|aplikáci\w*|program\w*)\b/i;
 const QUESTION = /^\s*(what|why|how|when|where|who|which|is|are|can|could|does|do|explain|was|warum|wie|wann|wo|wer|welche|erkl\w*)\b[^]*\?\s*$/i;
 
 /**
@@ -25,8 +25,8 @@ Split the user's request into 2 to 6 small steps that are built one after anothe
 Rules:
 - Each step is small: at most about 2 files or 150 lines of code.
 - Every step leaves the project working, so it can be previewed after each step.
-- Step 1 sets up the skeleton (for React/Vite: package.json, index.html, vite.config, the entry file and a minimal App).
-- Later steps each add one visible part (a section, a component, styling, interactivity).
+- Step 1 sets up the skeleton: the files the project needs to build and run, and a minimal entry point (for React/Vite: package.json, index.html, vite.config, the entry file and a minimal App).
+- Later steps each add one working part (a feature, a command, a screen, a section, styling, interactivity).
 Reply with ONLY a numbered list, one short line per step (imperative, at most 15 words). No code, no headings, no explanations.`;
 
 const WEB = /(\b(web ?site|site|landing|page|homepage|portfolio|shop|store|blog|webseite|seite|web|strona|stron\S*)\b|web\s?str[aá]nk|str[aá]nk[uyaie]|webov)/i;

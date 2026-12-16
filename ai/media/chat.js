@@ -32,6 +32,7 @@
   };
   const COMMANDS = [
     ['/compact', 'Summarize this chat so the model has room again', 'focus (optional)'],
+    ['/run', 'Run the program (Python, Rust, Go, C#, Java, C++ and more)', 'arguments (optional)'],
     ['/clear', 'Start a new chat'],
     ['/agent', 'Agent mode: builds and edits files'],
     ['/ask', 'Ask mode: answers only, never touches files'],
@@ -193,8 +194,8 @@
   function setEmpty() { $('#empty').style.display = messagesEl.children.length ? 'none' : ''; }
 
   function addUser(text, labels, kind, errors) {
-    if (kind === 'repair') {
-      const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${ICON.wrench}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
+    if (kind === 'repair' || kind === 'lookup') {
+      const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${kind === 'lookup' ? ICON.cont : ICON.wrench}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
       messagesEl.appendChild(el); setEmpty(); toBottom(true); return;
     }
     if (kind === 'step') {
@@ -320,7 +321,7 @@
       const box = sb.closest('.agentsum');
       const runId = Number(box.dataset.run);
       if (sb.dataset.sum === 'undo') { sb.disabled = true; sb.textContent = 'undone'; }
-      send({ type: { preview: 'preview', undo: 'undoAll', open: 'openFolder', reveal: 'reveal' }[sb.dataset.sum], runId, root: box.dataset.root });
+      send({ type: { preview: 'preview', run: 'run', undo: 'undoAll', open: 'openFolder', reveal: 'reveal' }[sb.dataset.sum], runId, root: box.dataset.root });
       return;
     }
     const pb = e.target.closest('[data-plan]');
@@ -627,6 +628,15 @@
         toBottom(true);
         break;
       }
+      case 'runFailed': {
+        const a = answers.get(m.runId);
+        for (const r of document.querySelectorAll('.resume')) r.remove();
+        const bar = h('div', 'resume', `<span>${esc(m.text || 'the program stopped with an error')}</span><span class="ra"><button class="primary" data-resume="repair">Fix it</button></span>`);
+        if (a) $('.meta', a.el).before(bar);
+        else { messagesEl.appendChild(bar); setEmpty(); }
+        toBottom(true);
+        break;
+      }
       case 'fileDone': fstate.set(`${m.runId}|${m.path}`, { status: 'done', added: m.added, removed: m.removed, isNew: m.isNew }); rerender(m.runId); break;
       case 'fileState': {
         const k = `${m.runId}|${m.path}`;
@@ -636,11 +646,12 @@
       }
       case 'devStatus': {
         const a = answers.get(m.runId);
-        if (!a) break;
+        if (!a && m.key !== 'run') break;
         const k = m.key || 'dev';
-        let line = $(`.devline[data-k="${k}"]`, a.el);
-        if (!line) { line = h('div', 'devline'); line.dataset.k = k; $('.meta', a.el).before(line); }
-        line.className = `devline${m.ok ? ' ok' : ''}${m.error ? ' err' : ''}`;
+        // /run has no answer to sit under: its line goes at the end of the chat, one at a time
+        let line = a ? $(`.devline[data-k="${k}"]`, a.el) : $('#messages > .devline.solo:last-child');
+        if (!line) { line = h('div', 'devline'); line.dataset.k = k; if (a) $('.meta', a.el).before(line); else { line.classList.add('solo'); messagesEl.appendChild(line); setEmpty(); } }
+        line.className = `devline${a ? '' : ' solo'}${m.ok ? ' ok' : ''}${m.error ? ' err' : ''}`;
         line.innerHTML = `${m.ok || m.error ? '' : '<span class="spin"></span>'}<span>${esc(m.text)}</span>`;
         toBottom();
         break;
@@ -657,8 +668,8 @@
         box.dataset.run = m.runId;
         box.dataset.root = m.root || '';
         box.innerHTML = `${unlabeled.map((f) => fileChip(m.runId, f.path, '', false)).join('')}
-          <div class="sumrow"><span>${m.files.length} file${m.files.length === 1 ? '' : 's'} changed <span class="add">+${add}</span><span class="del">−${del}</span></span>
-          <span class="sacts">${m.files.some((f) => /\.html?$/i.test(f.path)) ? '<button data-sum="preview">preview</button>' : ''}<button data-sum="undo">undo all</button>${m.inWorkspace ? '' : '<button data-sum="reveal" title="Show the folder in Explorer">folder</button>'}</span></div>`;
+          <div class="sumrow"><span>${m.files.length} file${m.files.length === 1 ? '' : 's'} changed <span class="add">+${add}</span><span class="del">−${del}</span>${m.ops ? ` · ${m.ops} moved or deleted` : ''}</span>
+          <span class="sacts">${m.run ? `<button class="primary" data-sum="run" title="Run the ${esc(m.run)} program in a terminal tab">run</button>` : m.files.some((f) => /\.html?$/i.test(f.path)) ? '<button data-sum="preview">preview</button>' : ''}<button data-sum="undo">undo all</button>${m.inWorkspace ? '' : '<button data-sum="reveal" title="Show the folder in Explorer">folder</button>'}</span></div>`;
         $('.meta', a.el).before(box);
         toBottom(true);
         break;

@@ -6,11 +6,22 @@ const fs = require('fs');
 const path = require('path');
 
 const ICONS = /^[A-Z][a-zA-Z0-9]+$/;
+const { CODE_EXT } = require('./langs');
+const EXT = CODE_EXT.filter((e) => !['txt', 'md', 'csv', 'svg'].includes(e)).sort((a, b) => b.length - a.length).join('|');
 
 /** One sentence that says how to fix an error, or '' when there is nothing better to say. */
 function hint(err) {
   const e = String(err || '');
   let m;
+  // other languages: a missing package goes in that language's list of packages
+  if ((m = e.match(/ModuleNotFoundError: No module named '([\w.]+)'/))) return `The Python package "${m[1].split('.')[0]}" is not installed. If it is a real package from PyPI, add it to requirements.txt (Glazecode installs it); if it is a file of this project, write it next to main.py.`;
+  if (/unresolved import|use of undeclared crate|can't find crate/.test(e)) return 'A crate is used that is not in Cargo.toml. Add it under [dependencies] with a real version, or use the standard library instead.';
+  if (/no required module provides package|cannot find package/.test(e)) return 'A Go package is imported that the module does not have. Use the standard library, or a real module path (Glazecode runs go mod tidy).';
+  if (/error CS0246|are you missing a using directive/.test(e)) return 'A type or namespace is used that is not there. Add the using line, the missing class file, or the NuGet package to the .csproj.';
+  if (/cannot find symbol/.test(e)) return 'Something is used that is never declared or imported. Declare it, import it, or fix the spelling.';
+  if (/NameError: name '(\w+)' is not defined/.test(e)) return 'A name is used before it is defined, or never defined. Define it, import it, or fix the spelling.';
+  if (/IndentationError|TabError/.test(e)) return 'Python indentation is wrong at that line: use 4 spaces per level and do not mix tabs and spaces.';
+  if (/EOFError/.test(e)) return 'The program asked for input but none came (it ran without someone typing). Handle a missing answer instead of crashing.';
   if ((m = e.match(/Failed to resolve import ["']([^"']+)["'] from ["']([^"']+)["']/))) {
     return m[1].startsWith('.')
       ? `${m[2]} imports ${m[1]}, but that file does not exist. Write the file, or remove the import and where it is used.`
@@ -44,13 +55,14 @@ function hint(err) {
 /** The project files an error list names, e.g. "src/App.jsx:12:5 …" or "… from \"src/main.jsx\"". */
 function filesIn(errs) {
   const out = new Set();
-  for (const e of errs || []) for (const m of String(e).matchAll(/(?:^|[\s"'(])((?:[\w.@-]+\/)*[\w.@-]+\.(?:jsx?|tsx?|mjs|css|html?|json))\b/g)) if (!m[1].includes('node_modules')) out.add(m[1].replace(/^\.?\//, ''));
+  const re = new RegExp(`(?:^|[\\s"'(])((?:[\\w.@-]+\\/)*[\\w.@-]+\\.(?:${EXT}))\\b`, 'g');
+  for (const e of errs || []) for (const m of String(e).matchAll(re)) if (!/node_modules|site-packages|\.venv/.test(m[1])) out.add(m[1].replace(/^\.?\//, ''));
   return [...out];
 }
 
 /** "src/App.jsx:12:5 …" → the lines around line 12 of that file, numbered. */
 function snippet(err, root, around = 3) {
-  const m = String(err || '').match(/((?:[\w.@-]+\/)*[\w.@-]+\.(?:jsx?|tsx?|mjs|css|html?|json)):(\d+)(?::\d+)?/);
+  const m = String(err || '').match(new RegExp(`((?:[\\w.@-]+\\/)*[\\w.@-]+\\.(?:${EXT})):(\\d+)(?::\\d+)?`));
   if (!m || !root) return '';
   const full = path.resolve(root, m[1]);
   if (!full.startsWith(path.resolve(root))) return '';
@@ -89,7 +101,12 @@ const KINDS = [
   ['not-a-function', /is not a function/],
   ['raw-jsx', /Unexpected token '?<'?/],
   ['unclosed-tag', /Unterminated JSX|corresponding JSX closing tag|has no corresponding closing tag/i],
+  ['python-module', /ModuleNotFoundError/],
+  ['python-indent', /IndentationError|TabError/],
+  ['missing-crate', /unresolved import|undeclared crate|can't find crate/],
+  ['compile-error', /error(?:\[E\d+\]| CS\d+)?:/],
   ['syntax', /Unexpected token|Unexpected end of|Missing semicolon|Unterminated string|SyntaxError/i],
+  ['crash', /The last lines it printed/],
   ['npm-install', /npm install failed/],
   ['blank-page', /blank|nothing (is )?(shown|visible|rendered)|empty page/i],
   ['greeting-headline', /is a greeting or slogan/],

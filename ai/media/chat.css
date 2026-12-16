@@ -214,6 +214,8 @@ textarea::placeholder { color: #5c5750; }
 .fchip .facts { display: flex; gap: 2px; }
 .fchip .facts button, .agentsum .sacts button { background: none; border: 1px solid transparent; color: var(--muted); font: 11px var(--mono); padding: 1px 6px; border-radius: 3px; cursor: pointer; }
 .fchip .facts button:hover, .agentsum .sacts button:hover { color: var(--strong); border-color: var(--line); }
+.agentsum .sacts button.primary { color: var(--accent); border-color: var(--accent); }
+.agentsum .sacts button.primary:hover { background: var(--accent); color: #141312; }
 .fchip .facts button[data-f="keep"]:hover { color: #a9c47f; }
 .fchip .facts button[data-f="undo"]:hover { color: #e5735f; }
 .fchip.s-writing { border-color: rgba(165,133,242,.45); }
@@ -320,3 +322,6 @@ textarea::placeholder { color: #5c5750; }
 /* gc-focus: the editor gives webviews an orange focus outline; keep ours, and only for the keyboard */
 a:focus, button:focus, [tabindex]:focus { outline: none; }
 a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #a585f280; outline-offset: 1px; }
+
+.devline.solo { margin: 6px 0 10px; }
+#messages > .resume { margin: 0 0 12px; }

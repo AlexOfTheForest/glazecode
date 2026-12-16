@@ -33,6 +33,7 @@ function activate(context) {
   preview.register(context);
   agent.register(context);
   devserver.register(context);
+  require('./runner').register(context);
   stats.init(context);
   website.onRepair((hits) => { for (const h of hits) stats.count(`repair.${h}`); });
   save.register(context);
@@ -63,6 +64,7 @@ function activate(context) {
   reg('glazecode.welcome', () => welcome.show(context, firstRun));
   reg('glazecode.manageAgents', () => settingsPage.show(context, 'agents'));
   reg('glazecode.compactChat', () => chat.compact(''));
+  reg('glazecode.runProgram', () => chat.runProgram(null));
   reg('glazecode.newExtension', () => extensions.newExtension());
   reg('glazecode.installMyExtension', () => extensions.installOwn());
   reg('glazecode.findExtensions', () => extensions.findOthers());

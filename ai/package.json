@@ -210,6 +210,12 @@
         "icon": "$(rocket)"
       },
       {
+        "command": "glazecode.runProgram",
+        "title": "Run the Program",
+        "category": "Glazecode",
+        "icon": "$(play)"
+      },
+      {
         "command": "glazecode.compactChat",
         "title": "Compact Chat (summarize to free up room)",
         "category": "Glazecode"

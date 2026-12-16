@@ -129,10 +129,14 @@ const LANG_EXT = {
   javascriptreact: ['jsx', 'js'], jsx: ['jsx', 'js'], javascript: ['js', 'jsx', 'mjs', 'cjs'], js: ['js', 'jsx', 'mjs', 'cjs'],
   typescriptreact: ['tsx'], tsx: ['tsx'], typescript: ['ts', 'tsx'], ts: ['ts', 'tsx'], html: ['html', 'htm'], css: ['css'],
   scss: ['scss'], json: ['json'], python: ['py'], py: ['py'], vue: ['vue'], svelte: ['svelte'], markdown: ['md'], md: ['md'],
+  go: ['go'], golang: ['go'], rust: ['rs'], rs: ['rs'], c: ['c', 'h'], cpp: ['cpp', 'cc', 'cxx', 'hpp', 'h'], 'c++': ['cpp', 'cc', 'hpp', 'h'],
+  csharp: ['cs'], cs: ['cs'], 'c#': ['cs'], java: ['java'], kotlin: ['kt', 'kts'], kt: ['kt'], php: ['php'], ruby: ['rb'], rb: ['rb'],
+  swift: ['swift'], dart: ['dart'], lua: ['lua'], toml: ['toml'], yaml: ['yaml', 'yml'], yml: ['yml', 'yaml'], xml: ['xml', 'csproj'], sql: ['sql'],
 };
-const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log)$/i;
-const BARE_PATH = /^(?:[\w@.\-]+\/)+[\w@.\-]+\.(?:jsx?|tsx?|mjs|cjs|html?|css|scss|json|vue|svelte)$/i;
-const NAME_RE = /[\w@\-/]+\.(?:jsx?|tsx?|mjs|cjs|html?|css|scss|json|py|md|vue|svelte)\b/gi;
+const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log|files)$/i;
+const SRC = 'jsx?|tsx?|mjs|cjs|html?|css|scss|json|vue|svelte|py|go|rs|c|h|cpp|cc|hpp|cs|csproj|java|kt|php|rb|swift|dart|lua|toml|ya?ml|sql';
+const BARE_PATH = new RegExp(`^(?:[\\w@.\\-]+\\/)+[\\w@.\\-]+\\.(?:${SRC})$`, 'i');
+const NAME_RE = new RegExp(`[\\w@\\-/]+\\.(?:${SRC}|md)\\b`, 'gi');
 
 /**
  * Path for a block without a path label: a "// src/App.jsx" first line, else the last matching
@@ -232,6 +236,10 @@ class AgentRun {
       if (!st) return;
       // the path written as the first line inside the block is a label, not code
       const content = files.unfence(rel, BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content);
+      // a finished file is saved with its last newline: the same block again is nothing new, a later one is written and saved again
+      const same = (x) => String(x ?? '').replace(/\n$/, '');
+      if (st.done && same(content) === same(st.written)) continue;
+      if (st.done) st.done = false;
       if (content !== st.written) await this.write(st, content);
       if ((b.closed || final) && !st.done) await this.complete(st);
     }

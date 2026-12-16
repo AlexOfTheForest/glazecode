@@ -3,7 +3,8 @@
 // Writing always stays inside one project folder; paths that try to escape it are refused.
 const path = require('path');
 
-const PATH_RE = /^[\w@.\-/\\ ]+\.[\w]+$/;
+const PATH_RE = /^(?:[\w@.\-/\\ ]+\.[\w]+|(?:[\w@.\-]+\/)*(?:Makefile|Dockerfile|Gemfile|Procfile|Rakefile))$/;
+const langs = require('./langs');
 const DEFAULT_NAMES = { html: 'index.html', css: 'style.css', js: 'script.js', javascript: 'script.js' };
 
 /** Instructions appended to every chat system prompt (visible in the traffic log). */
@@ -14,6 +15,8 @@ const BASE_RULES = [
   '3) After the files, give at most 3 short lines on what you did and what to try next. Do not explain the code line by line and do not repeat file contents.',
   'Never use absolute paths or "..". Only label code blocks with a path for files you want written.',
   'Never write a note such as "(wrote src/App.jsx)" or "rest unchanged" instead of a file: every file you create or change is written out in full.',
+  'When you change existing code, build on it: reuse the fields, checks and helpers it already has instead of adding a second way to do the same thing, keep its names and style, and put each change in the file and class where that behaviour already lives.',
+  'To move, rename or delete files or folders, add a block ```files with one line each: move old/path -> new/path, delete path, or mkdir path. Glazecode does them after writing the files (undo brings everything back), so also update every import or reference to what you moved. Delete only what the request asks to remove.',
   'Plain websites (no framework asked for) must run by opening index.html, with relative links to style.css / script.js.',
 ];
 const VITE_RULES = [
@@ -31,8 +34,13 @@ const CDN_RULES = [
   'then <script type="text/babel" src="App.jsx"></script>. Put all components in App.jsx without import/export (use React.useState etc.) and end it with',
   'ReactDOM.createRoot(document.getElementById("root")).render(<App />);',
 ];
-/** Instructions appended to every chat system prompt (visible in the traffic log). */
-const fileRules = (npm) => [...BASE_RULES, ...(npm ? VITE_RULES : CDN_RULES)].join('\n');
+/**
+ * Instructions appended to every chat system prompt (visible in the traffic log). A program in another language
+ * gets that language's rules instead of the ones for npm and websites.
+ */
+const fileRules = (npm, lang = null) => (lang
+  ? [...BASE_RULES.slice(0, -1), langs.rules(lang)]
+  : [...BASE_RULES, ...(npm ? VITE_RULES : CDN_RULES)]).join('\n');
 
 /**
  * Sent with website work only. Models drift to the same few defaults (one font, a purple gradient, a centred
@@ -54,17 +62,27 @@ const designRules = (year = new Date().getFullYear()) => [
 ].join('\n');
 const FILE_RULES = fileRules(false);
 
-const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.cache', '.venv', '__pycache__']);
-/** Up to `max` relative file paths in a folder, for the model's orientation. */
+const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.cache', '.venv', 'venv', '__pycache__', 'target', 'obj']);
+// what game engines make and own: never code to read or write
+const ENGINE_DIRS = {
+  unity: { when: ['Assets', 'ProjectSettings'], skip: ['Library', 'Temp', 'Logs', 'UserSettings', 'MemoryCaptures'] },
+  unreal: { when: (names) => names.some((n) => n.endsWith('.uproject')), skip: ['Binaries', 'Intermediate', 'Saved', 'DerivedDataCache', 'Content'] },
+};
+const BINARY = /\.(meta|uasset|umap|rbxm|rbxl|png|jpe?g|gif|webp|bmp|tga|psd|ico|icns|wav|mp3|ogg|flac|mp4|mov|fbx|obj|blend|glb|gltf|dae|ttf|otf|woff2?|zip|7z|rar|exe|dll|so|dylib|pdb|lib|a|o|class|jar|pyc|bin|dat|db|sqlite|asset|prefab|mat|anim|controller|physicMaterial|unitypackage)$/i;
+/** Up to `max` relative file paths in a folder, for the model's orientation. Binary files and engine caches are left out. */
 function listProject(root, max = 150) {
   const fs = require('fs');
   const out = [];
   const walk = (dir, rel) => {
     let entries = [];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    const names = entries.map((e) => e.name);
+    const engine = Object.values(ENGINE_DIRS).filter((x) => (typeof x.when === 'function' ? x.when(names) : x.when.every((n) => names.includes(n)))).flatMap((x) => x.skip);
     for (const e of entries) {
       if (out.length >= max) return;
-      if (SKIP.has(e.name) || e.name.startsWith('.')) continue;
+      if (SKIP.has(e.name) || e.name.startsWith('.') || engine.includes(e.name) || (!e.isDirectory() && BINARY.test(e.name))) continue;
+      // .NET puts its builds in bin/Debug and bin/Release; a bin folder with code in it (Dart) stays
+      if (e.name === 'bin' && e.isDirectory() && ['Debug', 'Release'].some((d) => fs.existsSync(path.join(dir, e.name, d)))) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(path.join(dir, e.name), r); else out.push(r);
     }
@@ -185,15 +203,73 @@ function safeJoin(root, rel) {
   return full;
 }
 
-const TEXT_EXT = /\.(html?|css|scss|jsx?|tsx?|mjs|cjs|json|md|vue|svelte|py|txt)$/i;
-/** The project's text files as labelled code blocks (within a character budget), so the model sees what's on disk. */
-function projectSnapshot(root, budget = 24000, only = null) {
+const LOCK = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|poetry\.lock|composer\.lock|Gemfile\.lock)$/;
+
+// a line that declares something: a class, function, method, type or engine macro, in most languages
+const DECL = /^\s{0,12}(?:(?:export|default|public|private|protected|internal|static|abstract|final|async|virtual|override|pub(?:\([\w:]+\))?|unsafe|extern|inline|sealed|partial|open|data|local|@\w+(?:\([^)]*\))?)\s+)*(?:(?:function\*?|class|interface|type|enum|struct|union|impl|trait|fn|def|func|module|namespace|record|object|protocol|extension|signal|class_name|extends|UCLASS|USTRUCT|UENUM|UFUNCTION)(?=[\s<(])|const\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>|const\s+\w+\s*=\s*(?:async\s+)?function\b)/;
+const METHOD = /^\s{0,12}(?:(?:public|private|protected|internal|static|virtual|override|abstract|final|async|inline|unsafe|sealed|extern|synchronized)\s+)+[\w<>[\],.?*&:\s]*?\b\w+\s*\([^;{}]*\)?\s*(?:\{|=>|$|const|override|throws)/;
+const COMMENT = /^\s*(?:\/\/|#(?!\[)|\/?\*|--|;)/;
+// C and C++: a declaration without a keyword in front ("void Dash(float Power);" in a header)
+const C_DECL = /^\s{0,12}(?!(?:return|else|new|delete|throw|case|goto|if|for|while|switch|sizeof|co_return)\b)(?:virtual\s+|static\s+|inline\s+|explicit\s+)*[\w:<>,]+[\s*&]+[*&]?~?\w+\s*\([^;{}=]*\)\s*(?:const)?\s*(?:override|final)?\s*(?:;|\{|$)/;
+
+/** What a file declares, one line each: the map entry for a file that isn't shown in full. */
+function outline(code, max = 30, rel = '') {
+  const cish = /\.(c|h|cc|cpp|cxx|hpp|hh)$/i.test(rel);
+  const lines = [];
+  for (const raw of String(code).split(/\r?\n/)) {
+    if (COMMENT.test(raw) || /^\s*module\.exports\b/.test(raw) || !(DECL.test(raw) || METHOD.test(raw) || (cish && C_DECL.test(raw)))) continue;
+    lines.push(raw.trim().replace(/\s+/g, ' ').replace(/\s*[{:;]\s*$/, '').slice(0, 120));
+  }
+  return lines.length > max ? [...lines.slice(0, max), `… ${lines.length - max} more`] : lines;
+}
+
+const WORD_STOP = new Set('the and for with that this from into make add fix change update please should would could want need when then also code file files project app function class method feature bug error work works does not have has can will just like some any all one two new old get set use using'.split(' '));
+/** The words of a request worth looking for in code: "fix the PlayerController jump" -> playercontroller, player, controller, jump. */
+function focusWords(text) {
+  const out = new Set();
+  for (const w of String(text || '').match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) || []) {
+    const parts = w.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase().split(' ');
+    for (const p of [w.toLowerCase(), ...parts]) if (p.length >= 3 && !WORD_STOP.has(p)) out.add(p);
+  }
+  return [...out].slice(0, 40);
+}
+
+/** How much a file has to do with the request: named in it, its path, the words it uses. */
+function relevance(rel, code, words, text, weight = () => 1) {
+  const lower = rel.toLowerCase();
+  const base = path.posix.basename(lower);
+  const low = code ? code.toLowerCase() : '';
+  let score = 0;
+  if (text && (text.toLowerCase().includes(base) || text.toLowerCase().includes(lower))) score += 100;
+  for (const w of words) {
+    if (lower.includes(w)) score += 6 * weight(w);
+    if (low) {
+      let n = 0;
+      let at = low.indexOf(w);
+      while (at >= 0 && n < 5) { n++; at = low.indexOf(w, at + w.length); }
+      score += n * weight(w);
+    }
+  }
+  if (/(^|\/)(main|index|app|program|lib|mod|game|server)\.\w+$|^(package\.json|cargo\.toml|go\.mod|project\.godot|default\.project\.json)$/i.test(lower)) score += 2;
+  return score;
+}
+
+/**
+ * The project's text files as labelled code blocks (within a character budget), so the model sees what's on disk.
+ * A project too big for the budget gets the files that matter for `focus` (the request) in full, then a map of what
+ * every other file declares; the model can ask for more with READ and SEARCH.
+ */
+function projectSnapshot(root, budget = 24000, only = null, focus = '') {
   const fs = require('fs');
-  const list = listProject(root, 150);
+  const list = listProject(root, 4000);
+  const code = list.filter((rel) => langs.isCode(rel) && !LOCK.test(rel) && (!only || only.includes(rel)));
+  const sizes = new Map(code.map((rel) => { try { return [rel, fs.statSync(path.join(root, rel)).size]; } catch { return [rel, 0]; } }));
+  const total = [...sizes.values()].reduce((a, b) => a + b, 0);
+  if (only || total + code.length * 20 > budget) return bigSnapshot(root, budget, list, code, sizes, focus);
   let text = '';
   const skipped = [];
   for (const rel of list) {
-    if (!TEXT_EXT.test(rel) || /(^|\/)package-lock\.json$/.test(rel) || (only && !only.includes(rel))) { skipped.push(rel); continue; }
+    if (!langs.isCode(rel) || LOCK.test(rel) || (only && !only.includes(rel))) { skipped.push(rel); continue; }
     let t;
     try { t = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { continue; }
     const block = `\`\`\`${path.extname(rel).slice(1)} ${rel}\n${t.replace(/\n$/, '')}\n\`\`\`\n`;
@@ -203,4 +279,194 @@ function projectSnapshot(root, budget = 24000, only = null) {
   return { text, list, skipped };
 }
 
-module.exports = { projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };
+function bigSnapshot(root, budget, list, code, sizes, focus) {
+  const fs = require('fs');
+  const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return ''; } };
+  const words = focusWords(focus);
+  // read what is small enough to score by content; a huge repo is scored by path first
+  const byPath = code.map((rel) => ({ rel, score: relevance(rel, '', words, focus) }));
+  const ranked = (code.length > 800 ? byPath.sort((a, b) => b.score - a.score).slice(0, 800) : byPath)
+    .map(({ rel }) => { const c = (sizes.get(rel) || 0) < 400000 ? read(rel) : ''; return { rel, c, low: c.toLowerCase() }; });
+  // a word found in every file says little; one found in two files says where to look
+  const df = new Map(words.map((w) => [w, ranked.filter((f) => f.low.includes(w) || f.rel.toLowerCase().includes(w)).length]));
+  const weight = (w) => (df.get(w) ? Math.log(1 + ranked.length / df.get(w)) : 0);
+  for (const f of ranked) f.score = relevance(f.rel, f.c, words, focus, weight);
+  ranked.sort((a, b) => b.score - a.score || (sizes.get(a.rel) || 0) - (sizes.get(b.rel) || 0));
+  // where the request's rarest words are, line by line: what the model would SEARCH for, already found
+  let hits = '';
+  const rare = words.filter((w) => w.length >= 4 && df.get(w) && df.get(w) <= Math.max(3, ranked.length * 0.15)).sort((a, b) => df.get(a) - df.get(b)).slice(0, 4);
+  for (const w of rare) {
+    const lines = [];
+    for (const f of ranked) {
+      if (!f.low.includes(w)) continue;
+      f.c.split(/\r?\n/).forEach((l, i) => { if (lines.length < 8 && l.toLowerCase().includes(w)) lines.push(`${f.rel}:${i + 1}: ${l.trim().slice(0, 140)}`); });
+      if (lines.length >= 8) break;
+    }
+    if (lines.length) hits += `"${w}":\n${lines.join('\n')}\n`;
+  }
+  if (hits.length > budget * 0.15) hits = `${hits.slice(0, budget * 0.15).replace(/\n[^\n]*$/, '')}\n`;
+  let text = hits ? `Where the words of the request appear in the project:\n${hits}\n` : '';
+  // the code around those places, when it sits in a file too long to show whole: that part, with line numbers
+  const shown = new Set();
+  const parts = [];
+  for (const w of rare) {
+    const f = ranked.filter((x) => x.low.includes(w) && x.c.length > budget * 0.45).sort((x, y) => y.score - x.score)[0];
+    if (!f) continue;
+    const lines = f.c.split(/\r?\n/);
+    const at = lines.findIndex((l) => l.toLowerCase().includes(w) && (DECL.test(l) || METHOD.test(l))) + 1 || lines.findIndex((l) => l.toLowerCase().includes(w)) + 1;
+    if (!at || parts.some((p) => p.rel === f.rel && at >= p.from && at <= p.to)) continue;
+    // from the declaration above the hit to where its body ends (a line back at its indentation), at most 60 lines
+    let from = at;
+    while (from > 1 && at - from < 15 && !(DECL.test(lines[from - 1]) || METHOD.test(lines[from - 1]))) from--;
+    const indent = (lines[from - 1].match(/^\s*/) || [''])[0].length;
+    let to = from;
+    while (to < lines.length && to - from < 60) {
+      const l = lines[to];
+      if (to >= at && l.trim() && (l.match(/^\s*/) || [''])[0].length <= indent) { if (/^\s*([}\])]|end\b|fi\b|done\b)/.test(l)) to++; break; }
+      to++;
+    }
+    // the comment right above it says what it is for
+    for (let k = 0; k < 6 && from > 1 && COMMENT.test(lines[from - 2]) && lines[from - 2].trim(); k++) from--;
+    const body = lines.slice(from - 1, to);
+    const low = body.join('\n').toLowerCase();
+    parts.push({ rel: f.rel, from, to, score: rare.reduce((n, x) => n + (low.includes(x) ? 10 + weight(x) : 0), 0) + words.reduce((n, x) => n + (low.includes(x) ? weight(x) : 0), 0) / 10, body: body.map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n') });
+  }
+  parts.sort((x, y) => y.score - x.score);
+  for (const p of parts) {
+    const block = `${p.rel}, lines ${p.from}-${p.to} (part of a longer file):\n\`\`\`\n${p.body}\n\`\`\`\n`;
+    if (text.length + block.length > budget * 0.4) break;
+    text += block;
+  }
+  for (const f of ranked) {
+    if (text.length > budget * 0.6) break;
+    if (!f.c || (!f.score && text) || f.c.length > budget * 0.45) continue;
+    const block = `\`\`\`${path.extname(f.rel).slice(1)} ${f.rel}\n${f.c.replace(/\n$/, '')}\n\`\`\`\n`;
+    if (text.length + block.length > budget * 0.7) continue;
+    text += block;
+    shown.add(f.rel);
+  }
+  let map = '';
+  const mapped = new Set();
+  for (const f of ranked) {
+    if (shown.has(f.rel)) continue;
+    const o = outline(f.c || '', 12, f.rel);
+    const entry = `${f.rel}${o.length ? `\n  ${o.join('\n  ')}` : ''}\n`;
+    if (text.length + map.length + entry.length > budget) break;
+    map += entry;
+    mapped.add(f.rel);
+  }
+  if (map) text += `\nProject map (more files, with what each declares; READ one to see all of it):\n${map}`;
+  const skipped = list.filter((rel) => !shown.has(rel) && !mapped.has(rel));
+  return { text, list, skipped: skipped.length > 300 ? [...skipped.slice(0, 300), `… and ${skipped.length - 300} more`] : skipped, big: true };
+}
+
+// ---------- moving, renaming and deleting: a ```files block in the answer ----------
+/** [{ op: 'move', from, to } | { op: 'delete', path } | { op: 'mkdir', path }] from the answer's files blocks. */
+function fileOps(md) {
+  const out = [];
+  const text = String(md || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
+  for (const b of text.matchAll(/```files[ \t]*\r?\n([\s\S]*?)```/g)) {
+    for (const raw of b[1].split(/\r?\n/)) {
+      const line = raw.trim().replace(/^[-*]\s+/, '');
+      let m;
+      if ((m = line.match(/^(?:move|rename|mv)\s+(.+?)\s*(?:->|→|=>|\s to\s)\s*(.+)$/i))) {
+        const from = normalize(m[1].replace(/[`"']/g, ''));
+        const to = normalize(m[2].replace(/[`"']/g, ''));
+        if (from && to && from !== to) out.push({ op: 'move', from, to });
+      } else if ((m = line.match(/^(?:delete|remove|rm)\s+(.+)$/i))) {
+        const p = normalize(m[1].replace(/[`"']/g, '').replace(/\/$/, ''));
+        if (p && p !== '.') out.push({ op: 'delete', path: p });
+      } else if ((m = line.match(/^(?:mkdir|create folder|new folder)\s+(.+)$/i))) {
+        const p = normalize(m[1].replace(/[`"']/g, '').replace(/\/$/, ''));
+        if (p) out.push({ op: 'mkdir', path: p });
+      }
+    }
+  }
+  return out.slice(0, 100);
+}
+
+// ---------- READ and SEARCH: the model asks for more of a big project before it changes it ----------
+/** "READ src/a.js" and "SEARCH useInventory" lines in an answer (outside code blocks), at most 8. */
+function lookups(md) {
+  const prose = String(md || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/```[\s\S]*?(```|$)/g, '');
+  const out = [];
+  for (const m of prose.matchAll(/^[ \t>*-]*(READ|SEARCH)\s*:?\s+[`"']?(.+?)[`"']?\s*$/gm)) {
+    const what = m[2].trim();
+    if (what && !out.some((x) => x.type === m[1].toLowerCase() && x.what === what)) out.push({ type: m[1].toLowerCase(), what });
+  }
+  return out.slice(0, 8);
+}
+
+/** The answers to those lookups, as one message: whole files for READ, matching lines for SEARCH. */
+function lookUp(root, asks, budget = 40000) {
+  const fs = require('fs');
+  const list = listProject(root, 4000);
+  const code = list.filter((rel) => langs.isCode(rel) && !LOCK.test(rel));
+  let text = '';
+  const names = [];
+  for (const a of asks) {
+    if (a.type === 'read') {
+      // "READ src/a.js 120-180" (or src/a.js:120-180, "lines 120 to 180") reads part of a long file
+      const range = a.what.match(/^(.+?)(?:\s*[: ]\s*|\s+lines?\s+)(\d+)\s*(?:-|–|to|\.\.)\s*(\d+)\s*$/i);
+      const want = normalize(range ? range[1] : a.what);
+      const rel = list.includes(want) ? want : (() => { const same = list.filter((f) => path.posix.basename(f) === path.posix.basename(want)); return same.length === 1 ? same[0] : ''; })();
+      if (!rel) { text += `READ ${a.what}: there is no such file in the project.\n\n`; names.push(`${a.what} (not found)`); continue; }
+      let c = '';
+      try { c = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { /* gone */ }
+      const room = Math.max(1500, budget - text.length);
+      const lines = c.replace(/\n$/, '').split(/\r?\n/);
+      const numbered = (from, to) => lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
+      if (range) {
+        let from = Math.max(1, +range[2]);
+        let to = Math.min(lines.length, Math.max(from, +range[3]));
+        while (to > from && numbered(from, to).length > room) to = from + Math.floor((to - from) * 0.7);
+        text += `${rel} lines ${from}-${to} of ${lines.length}:\n\`\`\`\n${numbered(from, to)}\n\`\`\`\n\n`;
+        names.push(`${rel} ${from}-${to}`);
+      } else if (c.length <= room) {
+        text += `\`\`\`${path.extname(rel).slice(1)} ${rel}\n${c.replace(/\n$/, '')}\n\`\`\`\n\n`;
+        names.push(rel);
+      } else {
+        // too long to read whole: where everything is, by line, so the model can read the part it needs
+        const map = [];
+        lines.forEach((l, i) => { if (!COMMENT.test(l) && (DECL.test(l) || METHOD.test(l) || (/\.(c|h|cc|cpp|cxx|hpp|hh)$/i.test(rel) && C_DECL.test(l)))) map.push(`${String(i + 1).padStart(5)}  ${l.trim().replace(/\s+/g, ' ').replace(/\s*[{:;]\s*$/, '').slice(0, 110)}`); });
+        let shown = map.join('\n');
+        if (shown.length > room * 0.8) shown = `${shown.slice(0, room * 0.8).replace(/\n[^\n]*$/, '')}\n…`;
+        text += `${rel} has ${lines.length} lines, too long to show whole. What it declares, by line (READ ${rel} 120-200 shows those lines):\n${shown}\n\n`;
+        names.push(`${rel} (outline)`);
+      }
+    } else {
+      const q = a.what.toLowerCase();
+      const hits = [];
+      for (const rel of code) {
+        if (hits.length >= 60) break;
+        let c = '';
+        try { c = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { continue; }
+        if (!c.toLowerCase().includes(q)) continue;
+        c.split(/\r?\n/).forEach((line, i) => { if (hits.length < 60 && line.toLowerCase().includes(q)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 160)}`); });
+      }
+      text += `SEARCH ${a.what}: ${hits.length ? `\n${hits.join('\n')}` : 'found nowhere in the project.'}\n\n`;
+      names.push(`"${a.what}" (${hits.length} found)`);
+    }
+    if (text.length > budget) break;
+  }
+  return { text: text.trim(), names };
+}
+
+/**
+ * Where a model that got stuck repeating itself started the loop (the same piece of text, 8 or more times in a row,
+ * over 4000 characters), or -1. Real repetition, like an empty row in a tile map, stays far below that.
+ */
+function loopStart(text) {
+  const t = String(text || '');
+  const end = t.length;
+  if (end < 4000) return -1;
+  for (let len = 3; len <= 300; len++) {
+    const unit = t.slice(end - len);
+    let n = 1;
+    while (n * len < end && t.slice(end - (n + 1) * len, end - n * len) === unit) n++;
+    if (n >= 8 && n * len >= 4000) return end - n * len + len;
+  }
+  return -1;
+}
+
+module.exports = { loopStart, fileOps, lookups, lookUp, outline, focusWords, LOCK, projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };
