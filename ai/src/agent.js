@@ -133,7 +133,7 @@ const LANG_EXT = {
   csharp: ['cs'], cs: ['cs'], 'c#': ['cs'], java: ['java'], kotlin: ['kt', 'kts'], kt: ['kt'], php: ['php'], ruby: ['rb'], rb: ['rb'],
   swift: ['swift'], dart: ['dart'], lua: ['lua'], toml: ['toml'], yaml: ['yaml', 'yml'], yml: ['yml', 'yaml'], xml: ['xml', 'csproj'], sql: ['sql'],
 };
-const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log|files)$/i;
+const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log|files|run)$/i;
 const SRC = 'jsx?|tsx?|mjs|cjs|html?|css|scss|json|vue|svelte|py|go|rs|c|h|cpp|cc|hpp|cs|csproj|java|kt|php|rb|swift|dart|lua|toml|ya?ml|sql';
 const BARE_PATH = new RegExp(`^(?:[\\w@.\\-]+\\/)+[\\w@.\\-]+\\.(?:${SRC})$`, 'i');
 const NAME_RE = new RegExp(`[\\w@\\-/]+\\.(?:${SRC}|md)\\b`, 'gi');

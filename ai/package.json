@@ -210,6 +210,16 @@
         "icon": "$(rocket)"
       },
       {
+        "command": "glazecode.indexProject",
+        "title": "Index This Project (find code by meaning)",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.editRules",
+        "title": "Edit Project Rules for the AI",
+        "category": "Glazecode"
+      },
+      {
         "command": "glazecode.runProgram",
         "title": "Run the Program",
         "category": "Glazecode",
@@ -482,7 +492,35 @@
         "glazecode.agent.autoRun": {
           "type": "boolean",
           "default": true,
-          "description": "For npm projects the AI creates (e.g. Vite + React): run `npm install` and `npm run dev` automatically in a visible terminal and preview the dev server. Glazecode never runs other commands."
+          "description": "For npm projects the AI creates (e.g. Vite + React): run `npm install` and `npm run dev` automatically in a visible terminal and preview the dev server. Commands the AI writes itself always wait for your click: see glazecode.agent.commands."
+        },
+        "glazecode.index.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "In projects too big to send whole, find the code that matches a request by meaning with a small embedding model on this PC, and add it to the prompt. Only works when the embedding model is installed (Glazecode: Index This Project)."
+        },
+        "glazecode.index.baseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:11434/v1",
+          "description": "OpenAI-compatible server for the embedding model (its /embeddings endpoint). The default is Ollama on this PC."
+        },
+        "glazecode.index.model": {
+          "type": "string",
+          "default": "nomic-embed-text",
+          "description": "Embedding model for the project index. Changing it builds the index again."
+        },
+        "glazecode.agent.commands": {
+          "type": "string",
+          "enum": ["ask", "auto", "off"],
+          "enumDescriptions": ["The AI can ask to run commands (tests, installing a package, git). Each one waits in the chat until you click Run or Skip, and what it prints goes back to the AI.", "Commands run without asking, except ones marked careful (deleting folders, force-pushing, piping a download into a shell and similar), which always wait for your click.", "The AI is not told it can run commands, and none run."],
+          "default": "ask",
+          "description": "Let the AI run commands in the project folder: ask first (default), run them by themselves (auto; careful ones still ask), or never."
+        },
+        "glazecode.agent.allowedCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Commands the AI may run without asking, such as `npm test`, `pytest` or `cargo test`. A command runs by itself only if it starts with one of these, word for word, and has no `;`, `&`, `|` or `$(…)` in it. Commands marked careful (deleting folders, force-pushing and similar) always ask."
         },
         "glazecode.agent.autoContinue": {
           "type": "boolean",
@@ -690,9 +728,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode Glazecode never runs npm or dev servers.",
+      "description": "In Restricted Mode Glazecode never runs npm, dev servers or commands the AI writes.",
       "restrictedConfigurations": [
-        "glazecode.agent.autoRun"
+        "glazecode.agent.autoRun",
+        "glazecode.agent.commands",
+        "glazecode.agent.allowedCommands"
       ]
     }
   }

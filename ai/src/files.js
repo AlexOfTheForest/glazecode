@@ -360,6 +360,132 @@ function bigSnapshot(root, budget, list, code, sizes, focus) {
   return { text, list, skipped: skipped.length > 300 ? [...skipped.slice(0, 300), `… and ${skipped.length - 300} more`] : skipped, big: true };
 }
 
+// ---------- @-mentions: @src/App.jsx or @src/ in a message brings that file or folder along ----------
+/** Folders of the project, from its file list. */
+function foldersOf(list) {
+  const set = new Set();
+  for (const rel of list) { const parts = rel.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); }
+  return [...set];
+}
+
+/** Files and folders for the @ picker, best match first: name starts with it, then name contains it, then path contains it, then letters in order. */
+function mentionMatches(list, query, max = 12) {
+  const q = String(query || '').toLowerCase().replace(/\\/g, '/');
+  const all = [...foldersOf(list).map((rel) => ({ rel, folder: true })), ...list.map((rel) => ({ rel, folder: false }))];
+  const score = ({ rel, folder }) => {
+    const r = rel.toLowerCase();
+    const name = r.split('/').pop();
+    const depth = rel.split('/').length;
+    if (!q) return folder ? 100 - depth * 10 : 60 - depth * 10;
+    if (name === q) return 300;
+    if (name.startsWith(q)) return 250 - name.length / 100;
+    if (name.includes(q)) return 200 - name.length / 100;
+    if (r.startsWith(q)) return 180;
+    if (r.includes(q)) return 150 - r.length / 1000;
+    let i = 0;
+    for (const ch of r) if (ch === q[i]) i++;
+    return i === q.length ? 100 - r.length / 100 : -1;
+  };
+  return all.map((x) => ({ ...x, s: score(x) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s || a.rel.localeCompare(b.rel)).slice(0, max).map(({ rel, folder }) => ({ rel, folder }));
+}
+
+/** The files and folders a message names with @, as they exist in the project. */
+function mentions(text, list) {
+  const files = new Set(list);
+  const folders = new Set(foldersOf(list));
+  const out = [];
+  for (const m of String(text || '').matchAll(/(?:^|[\s(])@(?:"([^"]+)"|([^\s"]+))/g)) {
+    const raw = normalize((m[1] || m[2]).replace(/[.,;:!?)]+$/, '').replace(/\/+$/, ''));
+    if (!raw) continue;
+    let hit = files.has(raw) ? { rel: raw, folder: false } : folders.has(raw) ? { rel: raw, folder: true } : null;
+    if (!hit) {
+      const same = list.filter((f) => path.posix.basename(f) === raw);
+      if (same.length === 1) hit = { rel: same[0], folder: false };
+    }
+    if (hit && !out.some((x) => x.rel === hit.rel)) out.push(hit);
+  }
+  return out.slice(0, 10);
+}
+
+/** The text of what was mentioned: whole files; a folder's files smallest first, then a list of the rest. */
+function mentionText(root, items, list, budget = 24000) {
+  const fs = require('fs');
+  const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
+  const parts = [];
+  let left = budget;
+  for (const it of items) {
+    if (!it.folder) {
+      const c = read(it.rel);
+      if (c == null) continue;
+      const body = c.length > left ? `${c.slice(0, Math.max(0, left))}\n… (the rest of this file is left out)` : c;
+      parts.push(`File ${it.rel}:\n\`\`\`\n${body}\n\`\`\``);
+      left -= body.length;
+      continue;
+    }
+    const inside = list.filter((f) => f.startsWith(`${it.rel}/`) && !LOCK.test(f));
+    const sized = inside.map((rel) => ({ rel, text: langs.isCode(rel) || /\.(md|txt|json|ya?ml|toml|html|css|xml|ini|cfg)$/i.test(rel) ? read(rel) : null }));
+    const shown = [];
+    for (const f of sized.filter((x) => x.text != null).sort((a, b) => a.text.length - b.text.length)) {
+      if (f.text.length > left) break;
+      parts.push(`File ${f.rel}:\n\`\`\`\n${f.text}\n\`\`\``);
+      left -= f.text.length;
+      shown.push(f.rel);
+    }
+    const rest = inside.filter((rel) => !shown.includes(rel));
+    parts.push(`Folder ${it.rel}/ has ${inside.length} file${inside.length === 1 ? '' : 's'}${rest.length ? `; not shown above (ask with READ if you need one):\n${rest.slice(0, 200).join('\n')}` : ', all shown above.'}`);
+  }
+  return parts.join('\n\n');
+}
+
+// ---------- the project's own rules for the AI ----------
+const RULE_FILES = ['.glazecode/rules.md', 'AGENTS.md', '.cursorrules', '.github/copilot-instructions.md'];
+const RULES_TEMPLATE = `# Rules for this project
+
+Glazecode's AI follows what you write here in every chat, plan and Ctrl+I edit in this folder.
+Write it like notes for a new teammate. Delete this paragraph and the examples you don't want.
+
+<!--
+Examples:
+- The game is made in Unity 2022 with the new Input System. Never use Input.GetAxis.
+- Python 3.12, type hints everywhere, tests with pytest in tests/.
+- Keep answers short. Don't add comments that only repeat the code.
+- Never change anything in vendor/.
+-->
+`;
+
+/**
+ * Instructions the project gives the AI: .glazecode/rules.md, or the files other editors use for the same thing
+ * (AGENTS.md, Cursor's .cursorrules and .cursor/rules/, Copilot's instructions), so they carry over.
+ */
+function projectRules(root, budget = 6000) {
+  if (!root) return { text: '', from: [] };
+  const fs = require('fs');
+  const found = [];
+  const add = (rel) => {
+    let t = '';
+    try { t = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return; }
+    t = t.replace(/^---\r?\n[\s\S]*?\r?\n---\s*\n/, '').replace(/<!--[\s\S]*?-->/g, '').trim();
+    if (rel === '.glazecode/rules.md') t = t.replace(/^# Rules for this project[ \t]*\r?\n(?:[ \t]*\r?\n)*Glazecode's AI follows[\s\S]*?you don't want\.[ \t]*/m, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (t) found.push({ rel, text: t });
+  };
+  RULE_FILES.forEach(add);
+  try { fs.readdirSync(path.join(root, '.cursor', 'rules')).filter((n) => /\.mdc?$/.test(n)).sort().forEach((n) => add(`.cursor/rules/${n}`)); } catch { /* none */ }
+  let text = '';
+  const from = [];
+  for (const f of found) {
+    if (text.length >= budget) break;
+    text += `${text ? '\n\n' : ''}${found.length > 1 ? `From ${f.rel}:\n` : ''}${f.text.slice(0, budget - text.length)}`;
+    from.push(f.rel);
+  }
+  return { text, from };
+}
+
+/** What the system prompt says about the rules, or ''. */
+function rulesPrompt(root) {
+  const r = projectRules(root);
+  return r.text ? `\n\nThis project's own rules (${r.from.join(', ')}). Follow them; where they disagree with the general rules above, they win:\n${r.text}` : '';
+}
+
 // ---------- moving, renaming and deleting: a ```files block in the answer ----------
 /** [{ op: 'move', from, to } | { op: 'delete', path } | { op: 'mkdir', path }] from the answer's files blocks. */
 function fileOps(md) {
@@ -469,4 +595,4 @@ function loopStart(text) {
   return -1;
 }
 
-module.exports = { loopStart, fileOps, lookups, lookUp, outline, focusWords, LOCK, projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };
+module.exports = { mentionMatches, mentions, mentionText, projectRules, rulesPrompt, RULES_TEMPLATE, loopStart, fileOps, lookups, lookUp, outline, focusWords, LOCK, projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };

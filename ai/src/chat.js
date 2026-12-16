@@ -23,6 +23,8 @@ const autofix = require('./autofix');
 const stats = require('./stats');
 const langs = require('./langs');
 const runner = require('./runner');
+const commands = require('./commands');
+const semantic = require('./semantic');
 
 const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
 const SAVE_KEY = 'glazecode.chat';
@@ -88,6 +90,9 @@ class ChatViewProvider {
     this.repairAttempt = 0;
     this.netRetries = 0;
     this.verifyToken = 0;
+    this.turn = 0;
+    this.pendingCommands = null;
+    this.cmdSeq = 0;
     this.contextFiles = [];
     this.plan = null; // step-by-step mode: { goal, steps: [{text, status}], index, state }
     this.lastOutcome = null; // how the last answer ended: ok | cut | stopped | failed
@@ -112,6 +117,7 @@ class ChatViewProvider {
       extapi.onDidChange(() => this.pushModes()),
       vscode.window.onDidChangeActiveTextEditor(refresh),
       vscode.window.onDidChangeTextEditorSelection(refresh),
+      vscode.workspace.onDidSaveTextDocument(refresh),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (!e.affectsConfiguration('glazecode')) return;
         this.pushModel();
@@ -163,6 +169,7 @@ class ChatViewProvider {
     this.projectRoot = null; // a new chat starts a new project (unless a folder is open)
     this.noInfer = true;
     if (this.busy) this.busy.abort();
+    this.dropCommands();
     this.save(); // the old chat stays in the history
     this.chatId = chats.newId();
     this.plan = null;
@@ -481,7 +488,20 @@ class ChatViewProvider {
       editor: ed && ed.label,
       includeEditor: this.includeEditor,
       attachments: this.attachments.map((a) => a.label),
+      rules: files.projectRules(this.root()).from,
     });
+  }
+
+  /** /rules: open the project's rules for the AI, made from a short template the first time. */
+  async editRules() {
+    const root = this.root();
+    if (!root) { this.post({ type: 'notice', text: 'Open a project folder first: the rules belong to a project.' }); return; }
+    const have = files.projectRules(root).from;
+    const rel = have.length ? have[0] : '.glazecode/rules.md';
+    const full = files.safeJoin(root, rel);
+    if (!fsp.existsSync(full)) { fsp.mkdirSync(path.dirname(full), { recursive: true }); fsp.writeFileSync(full, files.RULES_TEMPLATE); }
+    await vscode.window.showTextDocument(vscode.Uri.file(full), { preview: false });
+    this.pushContext();
   }
 
   async onMessage(m) {
@@ -518,6 +538,25 @@ class ChatViewProvider {
       case 'toggleEditor': this.includeEditor = !!m.value; this.pushContext(); break;
       case 'attach': return this.attach();
       case 'removeAttachment': this.attachments.splice(m.index, 1); this.pushContext(); break;
+      case 'rules': return this.editRules();
+      case 'mentionQuery': {
+        const root = this.root();
+        const now = Date.now();
+        if (!this.mentionCache || this.mentionCache.root !== root || now - this.mentionCache.at > 5000) this.mentionCache = { root, at: now, list: root ? files.listProject(root, 4000) : [] };
+        this.post({ type: 'mentionList', seq: m.seq, items: files.mentionMatches(this.mentionCache.list, m.q, 12) });
+        break;
+      }
+      case 'cmdRun': if (this.pendingCommands && this.pendingCommands.id === m.id) return this.runCommand(this.pendingCommands, !!m.all); break;
+      case 'cmdSkip': if (this.pendingCommands && this.pendingCommands.id === m.id) this.skipCommand(this.pendingCommands, !!m.rest); break;
+      case 'cmdAlways': {
+        const p = this.pendingCommands;
+        if (!p || p.id !== m.id) break;
+        await vscode.workspace.getConfiguration('glazecode').update('agent.commands', 'auto', vscode.ConfigurationTarget.Global);
+        this.post({ type: 'notice', text: 'Commands now run without asking. Ones marked careful (deleting folders, force-pushing and similar) still wait for your click. To be asked again: Settings, Glazecode › Agent: Commands.' });
+        p.items.forEach((it) => { if (!it.risky) it.auto = true; });
+        return this.runCommand(p, true);
+      }
+      case 'cmdStop': if (this.pendingCommands && this.pendingCommands.id === m.id && this.pendingCommands.running) this.pendingCommands.running.stop(); break;
       case 'copy': await vscode.env.clipboard.writeText(m.code); break;
       case 'insert': return this.insert(m.code);
       case 'apply': return inlineEdit.applyToActiveFile(m.code);
@@ -794,11 +833,13 @@ class ChatViewProvider {
 
   async send(text, opts = {}) {
     if (this.busy || !text.trim()) return;
-    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team|run)\b\s*([\s\S]*)$/i);
+    this.dropCommands();
+    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team|run|rules)\b\s*([\s\S]*)$/i);
     if (cmd) {
       const name = cmd[1].toLowerCase();
       if (name === 'compact') return this.compact(cmd[2].trim());
       if (name === 'run') return this.runProgram(null, runner.words(cmd[2].trim()));
+      if (name === 'rules') return this.editRules();
       if (name === 'clear' || name === 'new') return this.clear();
       return this.setMode(name);
     }
@@ -830,7 +871,15 @@ class ChatViewProvider {
         labels.push(a.label);
       } catch { /* unreadable file: skip */ }
     }
-    this.contextFiles = [...(ed && vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.scheme === 'file' ? [vscode.window.activeTextEditor.document.uri.fsPath] : []), ...this.attachments.map((a) => a.uri.fsPath)];
+    const mroot = this.root();
+    const mlist = mroot && /@/.test(text) ? files.listProject(mroot, 4000) : [];
+    const named = files.mentions(text, mlist);
+    if (named.length) {
+      const room = Math.max(4000, max - parts.reduce((n, p) => n + p.length, 0));
+      parts.push(files.mentionText(mroot, named, mlist, room));
+      for (const it of named) labels.push(`@${it.rel}${it.folder ? '/' : ''}`);
+    }
+    this.contextFiles = [...(ed && vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.scheme === 'file' ? [vscode.window.activeTextEditor.document.uri.fsPath] : []), ...this.attachments.map((a) => a.uri.fsPath), ...named.filter((n) => !n.folder).map((n) => path.join(mroot, n.rel))];
     this.attachments = [];
     const content = parts.length ? `<context>\n${parts.join('\n\n')}\n</context>\n\n${text}` : text;
     // A message that never got an answer is replaced, so user/assistant turns keep alternating.
@@ -842,6 +891,7 @@ class ChatViewProvider {
     this.repairAttempt = 0;
     this.netRetries = 0;
     this.verifyToken++;
+    this.turn++;
     if (this.plan && this.plan.state !== 'done') this.stopPlan(); // a new request replaces an unfinished plan
     const root = this.root();
     const mode = vscode.workspace.getConfiguration('glazecode').get('agent.stepByStep', 'auto');
@@ -879,7 +929,7 @@ class ChatViewProvider {
       for await (const d of providers.streamChat({
         model: target.model,
         server: target.server,
-        system: `${planner.PLANNER_PROMPT}\n${env}`,
+        system: `${planner.PLANNER_PROMPT}\n${env}${files.rulesPrompt(this.root())}`,
         messages: [{ role: 'user', content: goal }],
         purpose: 'plan',
         signal: ctl.signal,
@@ -988,6 +1038,7 @@ class ChatViewProvider {
     this.repairAttempt = 0;
     this.netRetries = 0;
     this.verifyToken++;
+    this.turn++;
     await this.answer(0);
   }
 
@@ -1082,6 +1133,7 @@ class ChatViewProvider {
     const ctl = new AbortController();
     this.busy = ctl;
     this.lastOutcome = 'running';
+    const turn = this.turn;
     let reply = '';
     let requestId;
     let finish = null;
@@ -1127,8 +1179,14 @@ class ChatViewProvider {
     const step = p && p.state === 'running' && p.steps[p.index];
     const focus = [this.lastUserText(), step && step.text, asked && asked.kind === 'repair' ? (asked.errors || []).join('\n') : '', ...this.hintFiles().map((h) => h.rel)].filter(Boolean).join('\n');
     const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only, focus) : null;
+    // a big project with an index: the code closest in meaning to the request comes along too
+    let byMeaning = '';
+    if (snap && snap.big && await semantic.available()) {
+      this.updateIndex(projectRoot);
+      try { byMeaning = semantic.excerpts(projectRoot, await semantic.search(projectRoot, focus, 10), cfg.get('maxContextChars', 24000) * 0.25, snap.text); } catch { /* the index server went away: the map and READ still work */ }
+    }
     const projectInfo = snap
-      ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}${snap.big ? '\nThis project is too big to show whole. When you need code that is not shown in full, first reply with ONLY lines "READ path/to/file", "READ path/to/file 120-200" (a part of a long file) or "SEARCH some text" (up to 8, nothing else); Glazecode answers with the files, parts and matching lines with their line numbers, and then you do the task. Never guess what an unseen file contains.' : ''}`
+      ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}${byMeaning ? `\nCode that matches the request by meaning (found with the project index):\n${byMeaning}` : ''}${snap.big ? '\nThis project is too big to show whole. When you need code that is not shown in full, first reply with ONLY lines "READ path/to/file", "READ path/to/file 120-200" (a part of a long file) or "SEARCH some text" (up to 8, nothing else); Glazecode answers with the files, parts and matching lines with their line numbers, and then you do the task. Never guess what an unseen file contains.' : ''}`
       : ask ? 'No project folder is open.' : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
     const tongue = welcome.answerLanguage();
     const own = (tongue ? `\n\nWrite your answers in ${tongue} unless the user writes in another language.` : '') + (mode.agent && mode.agent.instructions ? `\n\nThe user's "${mode.agent.name}" agent adds these instructions:\n${mode.agent.instructions}` : '');
@@ -1137,7 +1195,7 @@ class ChatViewProvider {
       for await (const d of providers.streamChat({
         model: target.model,
         server: target.server,
-        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun(), this.langFor(projectRoot))}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${own}\n\n${projectInfo}`,
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun(), this.langFor(projectRoot))}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${!ask && this.commandsOn() ? `\n${commands.RULE}` : ''}${own}${files.rulesPrompt(projectRoot)}\n\n${projectInfo}`,
         messages: this.apiMessages(),
         purpose: 'chat',
         signal: ctl.signal,
@@ -1218,6 +1276,166 @@ class ChatViewProvider {
     // A website's steps each finish a part of the page, so a broken part is fixed before the next one builds on it.
     const midPlan = this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1 && !this.plan.web;
     if ((changed.length || this.repairAttempt) && !midPlan) await this.verify(run);
+    // commands the answer asked to run (tests, a package, git): each one waits for the user's OK in the chat
+    const wanted = !ask && !midPlan && this.commandsOn() ? commands.parse(reply) : [];
+    if (wanted.length && turn === this.turn && !this.busy && this.commandsInARow() < 6) this.askCommands(run.root, wanted, round);
+  }
+
+  /** Brings the project's index up to date in the background, with its progress in the status bar. */
+  updateIndex(root, { loud = false } = {}) {
+    let bar = null;
+    const name = path.basename(root);
+    return semantic.update(root, (done, total) => {
+      if (total < 25 && !loud) return;
+      if (bar) bar.dispose();
+      bar = vscode.window.setStatusBarMessage(`$(search) Indexing ${name}: ${done}/${total}`);
+    }).then((r) => {
+      if (bar) bar.dispose();
+      if (r.embedded) vscode.window.setStatusBarMessage(`$(check) ${name} indexed: ${r.files} files`, 4000);
+      return r;
+    }, (e) => {
+      if (bar) bar.dispose();
+      if (loud) throw e;
+      return null;
+    });
+  }
+
+  /** Glazecode: Index This Project. */
+  async indexProject() {
+    const root = this.root();
+    if (!root) { vscode.window.showInformationMessage('Open a project folder to index it.'); return; }
+    const s = semantic.settings();
+    if (!s.on) { vscode.window.showInformationMessage('The project index is turned off (glazecode.index.enabled).'); return; }
+    if (!(await semantic.available())) {
+      const st = semantic.status();
+      const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\b/.test(s.baseUrl);
+      const pick = await vscode.window.showWarningMessage(
+        st.why === 'missing'
+          ? `The embedding model ${s.model} isn't installed on ${s.baseUrl}. It turns code into vectors so Glazecode can find code by meaning; everything stays on this PC.`
+          : `No embedding server answers at ${s.baseUrl}. Start Ollama (or set glazecode.index.baseUrl), then try again.`,
+        ...(st.why === 'missing' && local && s.model === 'nomic-embed-text' ? ['Download it (274 MB)'] : []), 'Settings',
+      );
+      if (pick === 'Settings') vscode.commands.executeCommand('workbench.action.openSettings', 'glazecode.index');
+      if (pick && pick.startsWith('Download')) {
+        const t = vscode.window.createTerminal({ name: 'Ollama' });
+        t.show();
+        t.sendText(`ollama pull ${s.model}`);
+      }
+      return;
+    }
+    try {
+      const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Indexing ${path.basename(root)}` }, () => this.updateIndex(root, { loud: true }));
+      vscode.window.showInformationMessage(`${path.basename(root)} is indexed: ${r.files} files in ${r.chunks} pieces. Big projects now bring the code that matches a request by meaning into the chat.`);
+    } catch (e) {
+      vscode.window.showErrorMessage(`Indexing stopped: ${e.message}`);
+    }
+  }
+
+  commandsOn() {
+    return vscode.workspace.isTrusted && vscode.workspace.getConfiguration('glazecode').get('agent.commands', 'ask') !== 'off';
+  }
+
+  /** How many rounds of commands have run since the user's last message (they stop at 6). */
+  commandsInARow() {
+    let n = 0;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      if (this.messages[i].kind === 'commands') n++;
+      else if (this.messages[i].role === 'user' && this.messages[i].kind !== 'lookup' && this.messages[i].kind !== 'repair') break;
+    }
+    return n;
+  }
+
+  askCommands(root, list, round) {
+    const lang = this.langFor(root);
+    const cfg = vscode.workspace.getConfiguration('glazecode');
+    const allow = cfg.get('agent.allowedCommands', []);
+    const auto = cfg.get('agent.commands', 'ask') === 'auto';
+    const items = list.map((c) => (typeof c === 'string' ? { cmd: c, why: commands.describe(c) } : c)).map(({ cmd, why }) => {
+      const risky = commands.risky(cmd);
+      return { cmd, why, risky, auto: commands.allowed(cmd, allow) || (auto && !risky) };
+    });
+    const p = { id: ++this.cmdSeq, root, round, lang, env: null, items, results: [], running: null, all: false };
+    this.pendingCommands = p;
+    this.post({ type: 'commands', id: p.id, items, root: path.basename(root) });
+    this.nextCommand(p);
+  }
+
+  /** Runs the next command when it may go by itself, or asks for it. */
+  nextCommand(p) {
+    if (this.pendingCommands !== p) return;
+    const i = p.results.length;
+    if (i >= p.items.length) return this.finishCommands(p);
+    const it = p.items[i];
+    const why = commands.pointless(it.cmd);
+    if (why) {
+      p.results.push({ cmd: it.cmd, skipped: true, why });
+      this.post({ type: 'cmdEnd', id: p.id, index: i, skipped: true, note: why, text: `skipped ${it.cmd}` });
+      return this.nextCommand(p);
+    }
+    if (it.auto || (p.all && !it.risky)) return this.runCommand(p);
+    this.post({ type: 'cmdAsk', id: p.id, index: i });
+  }
+
+  async runCommand(p, all = false) {
+    if (this.pendingCommands !== p || p.running) return;
+    if (all) p.all = true;
+    const i = p.results.length;
+    const it = p.items[i];
+    if (!it) return;
+    this.post({ type: 'cmdStart', id: p.id, index: i });
+    p.running = { stop: () => {} };
+    if (!p.env) p.env = await langs.commandEnv(p.root, p.lang, (t) => this.post({ type: 'cmdData', id: p.id, index: i, text: t })).catch(() => ({}));
+    if (this.pendingCommands !== p) return;
+    let buf = '';
+    let timer = null;
+    const flush = () => { timer = null; if (buf) { this.post({ type: 'cmdData', id: p.id, index: i, text: buf }); buf = ''; } };
+    p.running = commands.start(it.cmd, p.root, {
+      env: p.env,
+      onData: (t) => { buf += t; if (!timer) timer = setTimeout(flush, 120); },
+    });
+    const r = await p.running.done;
+    p.running = null;
+    clearTimeout(timer);
+    flush();
+    stats.count(`commands.${r.code === 0 ? 'ok' : 'failed'}`);
+    if (this.pendingCommands !== p) return;
+    p.results.push(r);
+    this.post({ type: 'cmdEnd', id: p.id, index: i, code: r.code, ok: r.code === 0 && !r.stopped && !r.timedOut, text: commands.summary(r) });
+    this.nextCommand(p);
+  }
+
+  skipCommand(p, rest = false) {
+    if (this.pendingCommands !== p || p.running) return;
+    do {
+      const i = p.results.length;
+      p.results.push({ cmd: p.items[i].cmd, skipped: true });
+      this.post({ type: 'cmdEnd', id: p.id, index: i, skipped: true, text: `skipped ${p.items[i].cmd}` });
+    } while (rest && p.results.length < p.items.length);
+    this.nextCommand(p);
+  }
+
+  /** Every command ran or was skipped: what they printed goes back to the model, which carries on. */
+  finishCommands(p) {
+    this.pendingCommands = null;
+    this.post({ type: 'cmdDone', id: p.id });
+    if (!p.results.some((r) => !r.skipped)) return;
+    const lines = p.results.map(commands.summary);
+    const display = p.results.length === 1 ? lines[0] : `ran ${p.results.filter((r) => !r.skipped).length} of ${p.results.length} commands`;
+    this.messages.push({ role: 'user', content: commands.report(p.results), display, kind: 'commands', errors: lines });
+    this.post({ type: 'user', text: display, kind: 'commands', errors: lines });
+    this.save();
+    if (this.busy) return;
+    this.repairAttempt = 0;
+    return this.answer(p.round);
+  }
+
+  /** A new message replaces commands still waiting: one that is running stops. */
+  dropCommands() {
+    const p = this.pendingCommands;
+    if (!p) return;
+    this.pendingCommands = null;
+    if (p.running) p.running.stop();
+    this.post({ type: 'cmdDone', id: p.id, dropped: true });
   }
 
   hintFiles() {

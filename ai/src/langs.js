@@ -647,4 +647,35 @@ function usage(out) {
   return u ? u.slice(0, 160) : '';
 }
 
-module.exports = { usage, fixProject, capture, checkProject, sources, show, tailLines, stopProcess, LANGS, CODE_EXT, isCode, byId, fromText, fromFiles, program, tool, rules, planNote, lineErrors, crash, venvPython };
+/**
+ * The environment the AI's commands run in. A Python project's own .venv comes first on PATH (it's made first if
+ * there is none), so pip install and pytest stay inside the project instead of changing the system's Python.
+ */
+async function commandEnv(root, lang, say = () => {}) {
+  const env = { ...((lang && lang.env) || {}) };
+  if (!lang || lang.id !== 'python' || !root) return env;
+  const py = venvPython(root);
+  const t = tool(lang);
+  if (!fs.existsSync(py) && t) {
+    say('Making the project\'s .venv…\n');
+    await capture([...t, '-m', 'venv', '.venv'], root, { timeout: 120000 });
+  }
+  // what requirements.txt lists is installed first, the same way the Run button does it
+  if (t && lang.prepare) {
+    for (const step of lang.prepare({ root, tool: t })) {
+      if (typeof step.done === 'function') { step.done(); continue; }
+      if (step.includes('venv')) continue;
+      say('Installing requirements.txt into .venv…\n');
+      const r = await capture(step, root, { env: lang.env, timeout: 600000 });
+      if (r.code) { say(`${tailLines(r.output || '', 12)}\n`); break; }
+    }
+  }
+  if (fs.existsSync(py)) {
+    const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+    env[key] = `${path.dirname(py)}${path.delimiter}${process.env[key] || ''}`;
+    env.VIRTUAL_ENV = path.join(root, '.venv');
+  }
+  return env;
+}
+
+module.exports = { commandEnv, usage, fixProject, capture, checkProject, sources, show, tailLines, stopProcess, LANGS, CODE_EXT, isCode, byId, fromText, fromFiles, program, tool, rules, planNote, lineErrors, crash, venvPython };

@@ -33,6 +33,7 @@
   const COMMANDS = [
     ['/compact', 'Summarize this chat so the model has room again', 'focus (optional)'],
     ['/run', 'Run the program (Python, Rust, Go, C#, Java, C++ and more)', 'arguments (optional)'],
+    ['/rules', 'Rules the AI always follows in this project'],
     ['/clear', 'Start a new chat'],
     ['/agent', 'Agent mode: builds and edits files'],
     ['/ask', 'Ask mode: answers only, never touches files'],
@@ -64,7 +65,7 @@
     <footer class="composer-wrap">
       <div class="composer" id="composer">
         <div class="chips" id="chips"></div>
-        <textarea id="input" rows="1" placeholder="Describe what to build, or type / for commands"></textarea>
+        <textarea id="input" rows="1" placeholder="Describe what to build, / for commands, @ for files"></textarea>
         <div class="row">
           <div class="pills">
             <button class="pill" id="modeBtn" title="Mode (Agent, Ask or one of your agents)"><span class="ico">${ICON.agent}</span><span class="lbl">Agent</span><span class="car">${ICON.caret}</span></button>
@@ -158,6 +159,8 @@
     return `<div class="fchip s-${status}" data-run="${runId || ''}" data-path="${esc(p)}"><span class="ic">${FILE_ICON}</span><button class="name" data-f="open" title="Open ${esc(p)}">${esc(p)}</button><span class="stat">${stat}</span><span class="facts">${acts}</span></div>`;
   }
   function codeBlock(lang, code, open) {
+    // commands wait in their own card under the answer: here they're only shown, to read or copy
+    if (/^run$/i.test(String(lang).trim())) return `<div class="code cmdsrc${open ? ' streaming' : ''}"><div class="bar"><span class="lang">commands</span><span class="acts"><button data-act="copy">copy</button></span></div><pre><code>${esc(code.replace(/\n$/, ''))}</code></pre></div>`;
     return `<div class="code${open ? ' streaming' : ''}"><div class="bar"><span class="lang">${infoLabel(lang)}</span>
       <span class="acts"><button data-act="copy">copy</button><button data-act="insert">insert</button><button data-act="apply" class="primary">apply</button></span></div>
       <pre><code>${esc(code.replace(/\n$/, ''))}</code></pre></div>`;
@@ -193,9 +196,67 @@
   function toBottom(force) { if (force || atBottom()) scroller.scrollTop = scroller.scrollHeight; }
   function setEmpty() { $('#empty').style.display = messagesEl.children.length ? 'none' : ''; }
 
+  // ---------- commands the AI wants to run: each one waits for Run or Skip ----------
+  const cmdCards = new Map();
+  function showCommands(m) {
+    const el = h('div', 'cmds', `<div class="ch">The AI wants to run ${m.items.length === 1 ? 'a command' : `${m.items.length} commands`} in <b>${esc(m.root)}</b></div>`);
+    const rows = m.items.map((it) => {
+      const r = h('div', 'cmd', `<div class="cl"><span class="cs"></span><code>${esc(it.cmd)}</code>${it.risky ? '<span class="warn" title="This command can delete work or reach outside the project. Read it before you run it.">careful</span>' : ''}${it.auto ? '<span class="auto" title="Runs without asking: commands are set to auto, or it starts with one you allowed (glazecode.agent.allowedCommands)">auto</span>' : ''}</div>${it.why ? `<div class="why">${esc(it.why)}</div>` : ''}<div class="ca"></div><pre class="co" hidden></pre>`);
+      el.appendChild(r);
+      return r;
+    });
+    messagesEl.appendChild(el); setEmpty(); toBottom(true);
+    cmdCards.set(m.id, { el, rows, items: m.items });
+  }
+  function commandEvent(m) {
+    const c = cmdCards.get(m.id);
+    if (!c) return;
+    const row = c.rows[m.index];
+    const acts = row && $('.ca', row);
+    const btn = (label, cls, msg, title) => { const b = h('button', cls, label); if (title) b.title = title; b.onclick = () => { acts.querySelectorAll('button').forEach((x) => { x.disabled = true; }); send({ ...msg, id: m.id }); }; acts.appendChild(b); };
+    const left = row ? c.items.length - m.index : 0;
+    if (m.type === 'cmdAsk') {
+      acts.innerHTML = '';
+      row.classList.add('ask');
+      btn('Run', 'primary', { type: 'cmdRun' });
+      if (left > 1) btn('Run all', '', { type: 'cmdRun', all: true }, 'Run this one and the rest one after another. Commands marked careful still wait for a click.');
+      btn('Skip', '', { type: 'cmdSkip' });
+      if (left > 1) btn('Skip all', '', { type: 'cmdSkip', rest: true });
+      if (!c.items[m.index].risky) btn('Always allow', 'quiet', { type: 'cmdAlways' }, 'Run this and future commands without asking (you can change it back in Settings). Ones marked careful still wait for a click.');
+      toBottom(true);
+    } else if (m.type === 'cmdStart') {
+      row.classList.remove('ask'); row.classList.add('running');
+      $('.cs', row).innerHTML = '<span class="spin"></span>';
+      acts.innerHTML = '';
+      btn('Stop', '', { type: 'cmdStop' });
+      $('.co', row).hidden = false;
+    } else if (m.type === 'cmdData') {
+      const out = $('.co', row);
+      const stick = out.scrollHeight - out.scrollTop - out.clientHeight < 30;
+      out.textContent = (out.textContent + m.text).slice(-30000);
+      if (stick) out.scrollTop = out.scrollHeight;
+      toBottom();
+    } else if (m.type === 'cmdEnd') {
+      row.classList.remove('ask', 'running');
+      row.classList.add(m.skipped ? 'skipped' : m.ok ? 'ok' : 'err');
+      $('.cs', row).innerHTML = '';
+      acts.innerHTML = m.skipped ? `<span class="cn">${m.note ? `skipped: ${esc(m.note)}` : 'skipped'}</span>` : `<span class="cn">${m.ok ? 'done' : esc(m.text.replace(/^ran .* \((.*)\)$/, '$1'))}</span>`;
+      const out = $('.co', row);
+      if (!m.skipped && !out.textContent.trim()) out.hidden = true;
+    } else if (m.type === 'cmdDone') {
+      c.rows.forEach((r) => {
+        if (r.classList.contains('ok') || r.classList.contains('err') || r.classList.contains('skipped')) return;
+        r.classList.remove('ask', 'running'); r.classList.add('skipped');
+        $('.ca', r).innerHTML = '<span class="cn">not run</span>';
+        $('.cs', r).innerHTML = '';
+      });
+      cmdCards.delete(m.id);
+    }
+  }
+
   function addUser(text, labels, kind, errors) {
-    if (kind === 'repair' || kind === 'lookup') {
-      const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${kind === 'lookup' ? ICON.cont : ICON.wrench}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
+    if (kind === 'repair' || kind === 'lookup' || kind === 'commands') {
+      const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${kind === 'repair' ? ICON.wrench : ICON.cont}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
       messagesEl.appendChild(el); setEmpty(); toBottom(true); return;
     }
     if (kind === 'step') {
@@ -354,6 +415,12 @@
       c.onclick = () => send({ type: 'toggleEditor', value: !ctx.includeEditor });
       chips.appendChild(c);
     }
+    if (ctx.rules && ctx.rules.length) {
+      const c = h('button', 'chip rules on', `rules · ${esc(ctx.rules.map((r) => r.split('/').pop()).join(', '))}`);
+      c.title = `The AI follows this project's rules (${ctx.rules.join(', ')}). Click to open them.`;
+      c.onclick = () => send({ type: 'rules' });
+      chips.appendChild(c);
+    }
     ctx.attachments.forEach((a, i) => {
       const c = h('span', 'chip on', `${esc(a)}<button class="x" title="Remove">×</button>`);
       $('.x', c).onclick = () => send({ type: 'removeAttachment', index: i });
@@ -378,7 +445,7 @@
     setTimeout(() => sendBtn.classList.remove('launch'), 420);
     send({ type: 'send', text });
   }
-  input.addEventListener('input', () => { autosize(); slashMenu(); });
+  input.addEventListener('input', () => { autosize(); slashMenu(); mentionMenu(); });
   input.addEventListener('keydown', (e) => {
     if (!menuEl.hidden && menuKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
@@ -430,6 +497,16 @@
     else if (d.proj) { send({ type: 'openProject', root: d.proj }); closeMenu(); }
     else if (d.model) { send({ type: 'useModel', baseUrl: d.server, model: d.model }); closeMenu(); }
     else if (d.act) { send({ type: d.act }); closeMenu(); }
+    else if (d.mention != null) {
+      closeMenu();
+      const caret = input.selectionStart;
+      const ref = /\s/.test(d.mention) ? `@"${d.mention}${d.folder ? '/' : ''}"` : `@${d.mention}${d.folder ? '/' : ''}`;
+      input.value = `${input.value.slice(0, mentionAt)}${ref} ${input.value.slice(caret)}`;
+      const at = mentionAt + ref.length + 1;
+      mentionAt = -1;
+      input.focus(); input.setSelectionRange(at, at); autosize();
+      return;
+    }
     else if (d.cmd) {
       closeMenu();
       if (d.cmd === '/model') { input.value = ''; autosize(); showModels(); return; }
@@ -497,6 +574,26 @@
     menuEl.querySelectorAll('.sw').forEach((x) => x.style.setProperty('--c', x.dataset.c || 'var(--accent)'));
   }
 
+  // @ picks a file or folder of the project; its contents go along with the message
+  let mentionSeq = 0;
+  let mentionAt = -1;
+  function mentionMenu() {
+    const caret = input.selectionStart;
+    const m = input.value.slice(0, caret).match(/(^|[\s(])@([^\s@"]*)$/);
+    if (!m) { mentionAt = -1; if (menuKind === 'mention') closeMenu(); return; }
+    mentionAt = caret - m[2].length - 1;
+    send({ type: 'mentionQuery', q: m[2], seq: ++mentionSeq });
+  }
+  function showMentions(m) {
+    if (m.seq !== mentionSeq || mentionAt < 0) return;
+    if (!m.items.length) { if (menuKind === 'mention') closeMenu(); return; }
+    openMenu('mention', '<div class="mh">Files and folders</div>' + m.items.map((it) => {
+      const parts = it.rel.split('/');
+      const name = parts.pop();
+      return `<div class="it" data-mention="${esc(it.rel)}"${it.folder ? ' data-folder="1"' : ''}><span class="ico sl">${it.folder ? '▸' : '@'}</span><span class="tx"><b>${esc(name)}${it.folder ? '/' : ''}</b><small>${esc(parts.join('/') || 'project')}</small></span><span class="ck"></span></div>`;
+    }).join(''));
+  }
+
   function slashMenu() {
     const v = input.value;
     const m = v.match(/^\/(\w*)$/);
@@ -521,7 +618,7 @@
     btn.classList.toggle('team', id === 'team');
     btn.classList.toggle('ask', !a && id === 'ask');
     btn.classList.toggle('own', !!a);
-    input.placeholder = (a ? a.base === 'ask' : id === 'ask') ? 'Ask a question, or type / for commands' : 'Describe what to build, or type / for commands';
+    input.placeholder = (a ? a.base === 'ask' : id === 'ask') ? 'Ask a question, / for commands, @ for files' : 'Describe what to build, / for commands, @ for files';
   }
 
   // ---------- host messages ----------
@@ -572,6 +669,9 @@
         setEmpty();
         break;
       case 'user': addUser(m.text, m.contextLabels, m.kind, m.errors); break;
+      case 'commands': showCommands(m); break;
+      case 'mentionList': showMentions(m); break;
+      case 'cmdAsk': case 'cmdStart': case 'cmdData': case 'cmdEnd': case 'cmdDone': commandEvent(m); break;
       case 'start': {
         current = addAssistant('', false, m.runId);
         if (m.who) { const w = $('.who', current.el); w.textContent = m.who; w.classList.add('role'); }

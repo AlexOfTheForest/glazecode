@@ -23,6 +23,11 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo-commands.gif" width="760" alt="Glazecode writes tests for a Python file, asks to run them with a plain explanation, reads the failure, fixes the bug and runs the tests again until they pass"><br>
+  <sub>Any language: it writes tests, says what each command does before it runs, reads the failure and fixes the code. Same 7B model.</sub>
+</p>
+
+<p align="center">
   <a href="../../releases/latest"><b>Download</b></a> (Windows, macOS, Linux) &nbsp;·&nbsp;
   <a href="https://alexoftheforest.github.io/glazecode/">Website</a> &nbsp;·&nbsp;
   <a href="#connect-your-model-2-minutes">Connect a model</a> &nbsp;·&nbsp;
@@ -121,8 +126,10 @@ API keys and the ChatGPT and Copilot sign-ins are stored in the Windows Credenti
 | **Any language** | Agent mode | Python, Rust, Go, C#, Java, C and C++, Node, PHP, Ruby, Kotlin, Swift, Dart, Lua, shell and more. Glazecode sees what the project is written in, checks the code with the real compiler when it's installed and lets the AI fix what fails. Missing packages are added for you. **Run** (or `/run`) starts the program in its own terminal tab, where you can type its input or arguments; if it crashes, **Fix it** hands the error to the AI. |
 | **Game engines** | Agent mode | Unity, Unreal Engine, Godot and Roblox (Rojo) projects: scripts go where the engine expects them, in its style, and the files the engine owns (`.meta`, scenes, `Library/`, `.uasset`) are never touched. |
 | **Big projects** | Agent and Ask | When a project is too big for the model, the code the request is about comes in full, the rest as a map of what each file declares, and the model can read and search more before it changes anything. Moves, renames and deletes are done for you, and *undo all* brings everything back. |
+| **Runs commands** | Agent mode | The AI can ask to run tests, install a package or use git. Each command waits in the chat for **Run** or **Skip**, its output shows as it runs and goes back to the AI, which fixes what failed. Risky ones are marked. Commands you trust can run without asking (`glazecode.agent.allowedCommands`). |
+| **Project rules** | `/rules` | Write `.glazecode/rules.md` once ("Unity 2022, new Input System", "tests with pytest") and the AI follows it in every chat, plan and `Ctrl+I` edit. `AGENTS.md`, Cursor's `.cursorrules` and `.cursor/rules/`, and Copilot's instructions work too. |
 | **Your own agents** | Settings → Agents | Give an agent a name, instructions and its own model, then pick it from the mode menu. |
-| **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, `/run` starts the program, plus `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
+| **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, `/run` starts the program, `/rules` opens the project's rules for the AI, plus `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
 | **GitHub** | sidebar | Like GitHub Desktop, built in: sign in, publish a project as a private or public repository, and push your changes with one click. Git doesn't have to be installed. Secrets such as `.env` are never uploaded. |
 | **Extensions** | Settings → Extensions | Make your own: a working starter, one-click install, share it as a file or on Open VSX. Extensions can add agents and `/commands` to the chat. Find other people's with the `glazecode` tag. |
 | **First start** | | Pick your language (13 languages) and take a short tour, or skip it. |

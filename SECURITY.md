@@ -41,7 +41,8 @@ The same goes for the **ChatGPT sign-in**: its tokens live only in the Credentia
 ## What Glazecode does on your PC
 
 - **Files:** chat answers are written into one project folder (the open folder, or a new one in `Documents\Glazecode Projects`). Paths outside that folder are refused. Every change can be reviewed (diff) and undone.
-- **Commands:** for npm projects the AI creates (for example Vite + React), Glazecode runs exactly two commands, `npm install` and `npm run dev`, in a visible terminal tab. It never runs commands the model writes. `npm install` downloads the packages listed in the project's `package.json` from the npm registry. Turn this off with `glazecode.agent.autoRun`.
+- **Commands:** for npm projects the AI creates (for example Vite + React), Glazecode runs `npm install` and `npm run dev` in a visible terminal tab. `npm install` downloads the packages listed in the project's `package.json` from the npm registry. Turn this off with `glazecode.agent.autoRun`. The Run button and `/run` start the project's program with its language's usual command (`python main.py`, `cargo run` and so on).
+- **Commands the AI writes** (tests, installing a package, git) are shown in the chat and run only after you click **Run** on each one, in the project folder, with their output shown as they run. Commands marked *careful* (deleting folders, force-pushing, piping a download into a shell and similar) always wait for a click. You can let commands you trust run without asking with `glazecode.agent.allowedCommands` (for example `npm test`), or turn the feature off with `glazecode.agent.commands`. In Restricted Mode no command runs.
 - **Preview:** a small web server bound to `127.0.0.1` (not reachable from other machines) serves the project folder to the preview panel.
 - **Chat history** is kept in Glazecode's local storage so a closed window can be continued. "New chat" clears it.
 

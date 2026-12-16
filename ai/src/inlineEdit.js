@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const path = require('path');
 const providers = require('./providers');
+const files = require('./files');
 
 const SCHEME = 'glazecode-proposal';
 const proposals = new Map();
@@ -95,7 +96,7 @@ async function propose(doc, range, instruction, { wholeFile = false } = {}) {
       async (progress, token) => {
         token.onCancellationRequested(() => ctl.abort());
         for await (const d of providers.streamChat({
-          system: wholeFile ? SYSTEM_WHOLE_FILE : SYSTEM,
+          system: `${wholeFile ? SYSTEM_WHOLE_FILE : SYSTEM}${files.rulesPrompt((vscode.workspace.getWorkspaceFolder(doc.uri) || { uri: { fsPath: '' } }).uri.fsPath)}`,
           messages: [{ role: 'user', content: user }],
           purpose: wholeFile ? 'apply to file' : 'inline edit',
           signal: ctl.signal,

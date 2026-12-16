@@ -27,6 +27,7 @@ const { AutocompleteProvider } = require('./autocomplete');
 function activate(context) {
   log.init(context);
   providers.init(context);
+  require('./semantic').init(context);
   connections.init(context);
   connections.rememberCurrent(context.globalState);
   inlineEdit.register(context);
@@ -65,6 +66,8 @@ function activate(context) {
   reg('glazecode.manageAgents', () => settingsPage.show(context, 'agents'));
   reg('glazecode.compactChat', () => chat.compact(''));
   reg('glazecode.runProgram', () => chat.runProgram(null));
+  reg('glazecode.editRules', () => chat.editRules());
+  reg('glazecode.indexProject', () => chat.indexProject());
   reg('glazecode.newExtension', () => extensions.newExtension());
   reg('glazecode.installMyExtension', () => extensions.installOwn());
   reg('glazecode.findExtensions', () => extensions.findOthers());
