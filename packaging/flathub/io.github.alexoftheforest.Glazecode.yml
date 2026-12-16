@@ -1,0 +1,51 @@
+app-id: io.github.alexoftheforest.Glazecode
+runtime: org.freedesktop.Sdk
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: glazecode
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  # a code editor opens and saves files anywhere the user chooses
+  - --filesystem=host
+  # API keys go in the system keyring, like on Windows and macOS
+  - --talk-name=org.freedesktop.secrets
+  # run compilers, git and Ollama that are installed on the system (flatpak-spawn --host)
+  - --talk-name=org.freedesktop.Flatpak
+  - --env=ELECTRON_TRASH=gio
+modules:
+  - name: glazecode
+    buildsystem: simple
+    build-commands:
+      - cp -a Glazecode /app/glazecode
+      - rm -f /app/glazecode/chrome-sandbox
+      - install -Dm755 glazecode.sh /app/bin/glazecode
+      - install -Dm644 io.github.alexoftheforest.Glazecode.desktop /app/share/applications/io.github.alexoftheforest.Glazecode.desktop
+      - install -Dm644 icon_512.png /app/share/icons/hicolor/512x512/apps/io.github.alexoftheforest.Glazecode.png
+      - install -Dm644 io.github.alexoftheforest.Glazecode.metainfo.xml /app/share/metainfo/io.github.alexoftheforest.Glazecode.metainfo.xml
+    sources:
+      - type: archive
+        url: https://github.com/AlexOfTheForest/glazecode/releases/download/v0.5.0/Glazecode-linux-x64-0.5.0.tar.gz
+        sha256: 3c50101b628af7df1b13da34d04bb15790c1740dd23c7e87738d5b6cd4fca636
+        strip-components: 0
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/AlexOfTheForest/glazecode/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name | test("^Glazecode-linux-x64-.*\\.tar\\.gz$")) | .browser_download_url
+      - type: file
+        url: https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v0.5.0/build/assets/icon_512.png
+        sha256: 5d0b58fbfe87710de6d781edb98138a7a5ea2a417c187ee8d3ea99c56f59fc75
+      - type: file
+        path: glazecode.sh
+      - type: file
+        path: io.github.alexoftheforest.Glazecode.desktop
+      - type: file
+        path: io.github.alexoftheforest.Glazecode.metainfo.xml

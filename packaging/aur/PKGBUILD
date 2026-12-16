@@ -1,0 +1,33 @@
+# Maintainer: AlexOfTheForest <https://github.com/AlexOfTheForest>
+pkgname=glazecode-bin
+pkgver=0.5.0
+pkgrel=1
+pkgdesc='Free, open-source AI code editor that runs on your own model (Ollama or your own API key). Based on VSCodium.'
+arch=('x86_64')
+url='https://github.com/AlexOfTheForest/glazecode'
+license=('MIT')
+depends=('nss' 'gtk3' 'libxkbfile' 'libsecret' 'mesa' 'alsa-lib' 'libxss' 'libdrm' 'xdg-utils')
+optdepends=('ollama: run AI models on this computer'
+            'git: source control')
+provides=('glazecode')
+conflicts=('glazecode')
+options=('!strip' '!debug')
+source=("Glazecode-linux-x64-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/Glazecode-linux-x64-${pkgver}.tar.gz"
+        "glazecode.png::https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v${pkgver}/build/assets/icon_512.png"
+        "LICENSE::https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v${pkgver}/LICENSE"
+        'glazecode.desktop')
+sha256sums=('3c50101b628af7df1b13da34d04bb15790c1740dd23c7e87738d5b6cd4fca636'
+            '5d0b58fbfe87710de6d781edb98138a7a5ea2a417c187ee8d3ea99c56f59fc75'
+            '545d5186feee47d8d2d0b9eb3b888375ec52e8926c11cf6c6f50a53fed3e4a69'
+            'be352b06bcc666ab43eecedbf44ba2d90174b88b733e44b4460de2434ecf36d9')
+
+package() {
+  install -d "$pkgdir/opt/glazecode" "$pkgdir/usr/bin"
+  cp -a Glazecode/. "$pkgdir/opt/glazecode/"
+  ln -s /opt/glazecode/bin/glazecode "$pkgdir/usr/bin/glazecode"
+  # Electron's sandbox helper has to be setuid root
+  chmod 4755 "$pkgdir/opt/glazecode/chrome-sandbox"
+  install -Dm644 glazecode.desktop "$pkgdir/usr/share/applications/glazecode.desktop"
+  install -Dm644 glazecode.png "$pkgdir/usr/share/pixmaps/glazecode.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

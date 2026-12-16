@@ -1,0 +1,18 @@
+[Desktop Entry]
+Name=Glazecode
+Comment=AI code editor that runs with your own model
+GenericName=Text Editor
+Exec=/opt/glazecode/glazecode %F
+Icon=glazecode
+Type=Application
+StartupNotify=false
+StartupWMClass=Glazecode
+Categories=TextEditor;Development;IDE;
+MimeType=text/plain;inode/directory;
+Actions=new-empty-window;
+Keywords=glazecode;code;editor;ai;
+
+[Desktop Action new-empty-window]
+Name=New Empty Window
+Exec=/opt/glazecode/glazecode --new-window %F
+Icon=glazecode

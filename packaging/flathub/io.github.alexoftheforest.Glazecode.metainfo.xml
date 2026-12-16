@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.alexoftheforest.Glazecode</id>
+  <name>Glazecode</name>
+  <summary>AI code editor that runs on your own model</summary>
+  <developer id="io.github.alexoftheforest">
+    <name>AlexOfTheForest</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Glazecode is a free, open-source code editor with an AI agent built in. The AI runs on a model you choose:
+      one on your own computer with Ollama, LM Studio or llama.cpp, or a cloud model with your own API key.
+      There is no account and no subscription, and every request the AI sends is shown in a traffic log.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>An Agent that writes and changes the files of a project and shows every change as a diff you can undo</li>
+      <li>Works in any language: Python, Rust, Go, C#, Java, C and C++, JavaScript and more, and in Unity, Unreal, Godot and Roblox projects</li>
+      <li>Checks the code with the language's own tools, runs the program and lets the AI fix errors</li>
+      <li>The AI can ask to run tests, install packages or use git; each command waits for your approval</li>
+      <li>Websites with a live preview, Ctrl+I editing, autocomplete and @-mentions for files and folders</li>
+      <li>Based on VSCodium, so the editor, extensions from Open VSX and keyboard shortcuts work as expected</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.alexoftheforest.Glazecode.desktop</launchable>
+  <url type="homepage">https://alexoftheforest.github.io/glazecode/</url>
+  <url type="bugtracker">https://github.com/AlexOfTheForest/glazecode/issues</url>
+  <url type="vcs-browser">https://github.com/AlexOfTheForest/glazecode</url>
+  <url type="donation">https://ko-fi.com/AlexOfTheForest</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The Agent fixes a bug on a local model and shows the change</caption>
+      <image>https://raw.githubusercontent.com/AlexOfTheForest/glazecode/main/docs/screenshots/agent.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The AI asks to run the tests, and fixes what failed</caption>
+      <image>https://raw.githubusercontent.com/AlexOfTheForest/glazecode/main/docs/screenshots/commands.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#d9ccf7</color>
+    <color type="primary" scheme_preference="dark">#1c1b19</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Development</category>
+    <category>IDE</category>
+    <category>TextEditor</category>
+  </categories>
+  <keywords>
+    <keyword>ai</keyword>
+    <keyword>code editor</keyword>
+    <keyword>ollama</keyword>
+    <keyword>llm</keyword>
+  </keywords>
+  <releases>
+    <release version="0.5.0" date="2026-12-16">
+      <description>
+        <p>Build in any language, for game engines and big projects: Python, Rust, Go, C#, Java and more are checked and run with their own tools, Unity, Unreal, Godot and Roblox projects get their engine's rules, and big codebases are searched before anything changes.</p>
+      </description>
+    </release>
+  </releases>
+</component>

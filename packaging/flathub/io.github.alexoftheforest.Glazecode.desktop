@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Glazecode
+Comment=AI code editor that runs with your own model
+GenericName=Text Editor
+Exec=glazecode %F
+Icon=io.github.alexoftheforest.Glazecode
+Type=Application
+StartupNotify=false
+StartupWMClass=Glazecode
+Categories=TextEditor;Development;IDE;
+MimeType=text/plain;inode/directory;
+Keywords=code;editor;ai;ollama;
