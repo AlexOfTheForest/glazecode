@@ -18,7 +18,7 @@ Arch Linux users install it with `yay -S glazecode-bin` once it's published.
    ```sh
    git clone ssh://aur@aur.archlinux.org/glazecode-bin.git
    cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO packaging/aur/glazecode.desktop glazecode-bin/
-   cd glazecode-bin && git add . && git commit -m "glazecode-bin 0.5.0" && git push
+   cd glazecode-bin && git add . && git commit -m "glazecode-bin <version>" && git push
    ```
 3. For each new release: run `build/packages.js`, copy the three files again, commit and push.
 

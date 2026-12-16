@@ -56,6 +56,11 @@
     <keyword>llm</keyword>
   </keywords>
   <releases>
+    <release version="0.5.1" date="2026-12-16">
+      <description>
+        <p>The AI runs commands with your OK, follows project rules, and takes @-mentions</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-16">
       <description>
         <p>Build in any language, for game engines and big projects: Python, Rust, Go, C#, Java and more are checked and run with their own tools, Unity, Unreal, Godot and Roblox projects get their engine's rules, and big codebases are searched before anything changes.</p>
