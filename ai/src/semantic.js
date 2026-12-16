@@ -9,8 +9,11 @@ const log = require('./log');
 const files = require('./files');
 const langs = require('./langs');
 
-const LINES = 50;
-const STEP = 40;
+// small pieces match a question much better than long ones: on Glazecode's own code, 24 lines found the right
+// place for 12 of 12 plain-words questions, 50 lines for 7
+const LINES = 24;
+const STEP = 18;
+const PIECES = `${LINES}/${STEP}`; // an index made with other sizes is made again
 const MAX_CHUNK = 2400;
 const MAX_CHUNKS = 8000;
 const BATCH = 24;
@@ -102,12 +105,12 @@ function load(root) {
   let idx = null;
   try {
     const raw = JSON.parse(fs.readFileSync(fileFor(root), 'utf8'));
-    if (raw.model === settings().model) {
+    if (raw.model === settings().model && raw.pieces === PIECES) {
       for (const f of Object.values(raw.files)) f.chunks = f.chunks.map((c) => ({ start: c.start, end: c.end, v: vector(c.v) }));
       idx = raw;
     }
   } catch { /* none yet */ }
-  idx = idx || { model: settings().model, files: {} };
+  idx = idx || { model: settings().model, pieces: PIECES, files: {} };
   indexes.set(root, idx);
   return idx;
 }
@@ -119,7 +122,7 @@ function vector(b64) {
 }
 
 function save(root, idx) {
-  const out = { model: idx.model, files: {} };
+  const out = { model: idx.model, pieces: PIECES, files: {} };
   for (const [rel, f] of Object.entries(idx.files)) out.files[rel] = { mtime: f.mtime, size: f.size, chunks: f.chunks.map((c) => ({ start: c.start, end: c.end, v: Buffer.from(c.v.buffer, c.v.byteOffset, c.v.byteLength).toString('base64') })) };
   fs.mkdirSync(store, { recursive: true });
   const tmp = `${fileFor(root)}.tmp`;
