@@ -17,4 +17,6 @@ It is made by one student developer. It is strongest at building websites and sm
 
 - [A free Cursor alternative that runs on your own model](https://alexoftheforest.github.io/glazecode/free-cursor-alternative/): how Glazecode compares with Cursor and Continue
 - [How to code with a local AI model using Ollama](https://alexoftheforest.github.io/glazecode/ollama-code-editor/): setup, step by step
+- [AI for Unity scripts with a local model](https://alexoftheforest.github.io/glazecode/unity-ai-local-model/): how Glazecode works in Unity, Unreal, Godot and Roblox projects
+- [Local AI coding for Python, Rust and other languages](https://alexoftheforest.github.io/glazecode/local-ai-python-rust/): writing, running and fixing programs in any language
 - [Which local AI model for coding can your PC run?](https://alexoftheforest.github.io/glazecode/best-local-coding-model/): model sizes by graphics card, memory and Mac

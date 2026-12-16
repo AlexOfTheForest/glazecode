@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local AI coding for Python, Rust and other languages | Glazecode</title>
+<meta name="description" content="Build and fix Python, Rust, Go, C#, Java and C++ programs with an AI model on your own PC. Glazecode is a free, open-source code editor that runs your program, reads the errors and lets the AI fix them.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Local AI coding for Python, Rust and other languages">
+<meta property="og:description" content="An AI on your own PC that writes, runs and fixes Python and Rust programs. Free and open source.">
+<meta property="og:url" content="https://alexoftheforest.github.io/glazecode/local-ai-python-rust/">
+<meta property="og:image" content="https://alexoftheforest.github.io/glazecode/social.png?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://alexoftheforest.github.io/glazecode/local-ai-python-rust/">
+<link rel="stylesheet" href="../guide.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"Local AI coding for Python, Rust and other languages","description":"Use Glazecode with a local AI model to build, run and fix programs in Python, Rust and other languages.","totalTime":"PT20M","tool":[{"@type":"HowToTool","name":"Glazecode"},{"@type":"HowToTool","name":"Ollama"}],"step":[{"@type":"HowToStep","name":"Install Glazecode and a model","text":"Install Glazecode, click Set up AI and let it recommend and download a coding model that fits your PC, or connect your own API key."},{"@type":"HowToStep","name":"Describe the program","text":"In Agent mode, describe the program, for example: a command-line to-do list in Rust. The Agent writes the files and checks them with the language's own tools."},{"@type":"HowToStep","name":"Run it","text":"Click run or type /run. When the program crashes, the error goes back to the AI with one click so it can fix it."}]}</script>
+</head>
+<body>
+
+<nav>
+  <div class="in">
+    <a class="brand" href="../"><svg viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#1c1b19"/><rect x="9.8" y="8.9" width="4.4" height="8.1" fill="#a585f2"/><g fill="none" stroke="#e8e4dc" stroke-width="1.3"><rect x="5" y="5" width="9.2" height="11.1"/><rect x="9.8" y="7.9" width="9.2" height="11.1"/></g></svg><span class="mono">glazecode</span></a>
+    <div class="links">
+      <a href="../free-cursor-alternative/">vs Cursor</a>
+      <a href="../best-local-coding-model/">Which model?</a>
+      <a href="https://github.com/AlexOfTheForest/glazecode">GitHub</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download</a>
+    </div>
+  </div>
+</nav>
+
+<article>
+  <p class="crumb"><a href="../">Glazecode</a> / Guides</p>
+  <h1>Local AI coding for Python, Rust and other languages</h1>
+  <p class="lead">Glazecode is a free code editor with an AI agent that works in any language, on a model you choose: one running on your own PC with Ollama, or a cloud model with your own key. It doesn't stop at writing code: it checks it with the language's own tools, runs the program and fixes what breaks.</p>
+
+  <h2>Languages</h2>
+  <p>Python, Rust, Go, C#, Java, Kotlin, C and C++, JavaScript and TypeScript with Node, PHP, Ruby, Swift, Dart, Lua and shell scripts. Glazecode sees which language a project uses from its files (<code>Cargo.toml</code>, <code>requirements.txt</code>, <code>go.mod</code> and so on), or from your request when the folder is still empty, and gives the AI that language's conventions.</p>
+
+  <h2>Python</h2>
+  <ul>
+    <li>A program starts in <code>main.py</code>, uses the standard library where it's enough, and builds what you asked for: a command-line tool stays a command-line tool, a window uses tkinter, a game pygame, and a web app or API Flask or FastAPI only when you ask for one.</li>
+    <li>Packages go in <code>requirements.txt</code>, and Glazecode installs them into the project's own <code>.venv</code>. When the code imports a package that's missing from the list, Glazecode adds it.</li>
+    <li>After each change the code is checked with Python on your PC, and syntax errors go straight back to the AI to fix.</li>
+  </ul>
+
+  <h2>Rust</h2>
+  <ul>
+    <li>A normal Cargo project: <code>Cargo.toml</code> and <code>src/main.rs</code>, more modules in <code>src/</code>.</li>
+    <li>After each change Glazecode runs <code>cargo check</code>. Compiler errors become a list of file, line and message for the AI, which fixes them, up to a few rounds, and rolls back to the last version that compiled if it can't.</li>
+    <li>A crate the code uses but <code>Cargo.toml</code> doesn't list yet is added for you.</li>
+  </ul>
+
+  <h2>Run it, and fix it when it crashes</h2>
+  <p>Click <b>run</b> under the answer or type <code>/run</code>. The program runs in its own terminal tab, where you can type input. When it ends, type arguments to run it again with them, like <code>add "buy milk"</code>. If it crashes, Glazecode finds the file and line in the error and gives it to the AI with one click on <b>Fix it</b>.</p>
+
+  <h2>Tests, packages and git, with your OK</h2>
+  <p>The AI can ask to run commands such as <code>pytest</code>, <code>cargo test</code>, <code>pip install</code> or <code>git status</code>. Each one waits in the chat until you click <b>Run</b> or <b>Skip</b>. Its output shows as it runs and goes back to the AI, which fixes what failed. Commands that can lose work, like deleting folders or force-pushing, are marked. Commands you trust, like <code>pytest</code>, can be allowed to run without asking.</p>
+
+  <h2>Working in an existing codebase</h2>
+  <ul>
+    <li><b>Point at code with @:</b> type <code>@</code> and pick a file or folder, like <code>@src/parser.rs</code>, and its contents go along with your message.</li>
+    <li><b>Big projects:</b> when a project is too big to send whole, the files your request is about come in full, with a map of the rest, and the model can read more or search before it changes anything. With a small embedding model installed, Glazecode also finds the code that matches your request by meaning, still on your PC.</li>
+    <li><b>Project rules:</b> type <code>/rules</code> to write down what the AI should always do here, like <i>"type hints everywhere, tests with pytest in tests/"</i>.</li>
+  </ul>
+
+  <h2>Which model?</h2>
+  <p>A 7B coding model like Qwen2.5 Coder handles small programs and changes well on a graphics card with 8 GB. Bigger codebases go better with 14B or more, or a cloud model with your own key for the hard parts. Glazecode's <b>Check my PC</b> recommends one that fits, and the <a href="../best-local-coding-model/">model guide</a> has the details.</p>
+
+  <div class="cta">
+    <h2>Ready to try it?</h2>
+    <p>Free and open source. No account, no telemetry.</p>
+    <div class="row">
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download Glazecode</a>
+      <a class="btn sec" href="../ollama-code-editor/">Set up a local model</a>
+    </div>
+  </div>
+
+  <div class="more">
+    <h2>More guides</h2>
+    <ul>
+      <li><a href="../unity-ai-local-model/">AI for Unity scripts with a local model</a></li>
+      <li><a href="../best-local-coding-model/">Which local AI model for coding can your PC run?</a></li>
+      <li><a href="../free-cursor-alternative/">A free Cursor alternative that runs on your own model</a></li>
+    </ul>
+  </div>
+</article>
+
+<footer>
+  <div class="in">
+    <span>Glazecode · MIT licensed · Built on VSCodium</span>
+    <a href="https://github.com/AlexOfTheForest/glazecode/issues">Report a bug</a>
+    <a class="sp" href="https://ko-fi.com/AlexOfTheForest">Support on Ko-fi</a>
+  </div>
+</footer>
+</body>
+</html>

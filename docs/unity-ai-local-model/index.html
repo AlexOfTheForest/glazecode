@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI for Unity scripts with a local model | Glazecode</title>
+<meta name="description" content="Write and change Unity C# scripts with an AI model that runs on your own PC. Glazecode is a free, open-source code editor that knows how Unity projects are laid out and never touches scenes, prefabs or .meta files.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="AI for Unity scripts with a local model">
+<meta property="og:description" content="Unity C# scripts written by an AI on your own PC. Free, open source, no account.">
+<meta property="og:url" content="https://alexoftheforest.github.io/glazecode/unity-ai-local-model/">
+<meta property="og:image" content="https://alexoftheforest.github.io/glazecode/social.png?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://alexoftheforest.github.io/glazecode/unity-ai-local-model/">
+<link rel="stylesheet" href="../guide.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"AI for Unity scripts with a local model","description":"Use Glazecode, a free code editor, with a local AI model to write and change Unity C# scripts.","totalTime":"PT20M","tool":[{"@type":"HowToTool","name":"Glazecode"},{"@type":"HowToTool","name":"Ollama"},{"@type":"HowToTool","name":"Unity"}],"step":[{"@type":"HowToStep","name":"Install Glazecode and a model","text":"Install Glazecode, click Set up AI and let it recommend and download a coding model that fits your PC, or connect your own API key."},{"@type":"HowToStep","name":"Open the Unity project folder","text":"Open the folder that contains Assets and ProjectSettings. Glazecode recognises it as a Unity project."},{"@type":"HowToStep","name":"Describe the change","text":"In Agent mode, describe the change, for example: add a double jump to my player. The Agent changes the scripts in Assets and tells you what to set up in the Unity editor."}]}</script>
+</head>
+<body>
+
+<nav>
+  <div class="in">
+    <a class="brand" href="../"><svg viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#1c1b19"/><rect x="9.8" y="8.9" width="4.4" height="8.1" fill="#a585f2"/><g fill="none" stroke="#e8e4dc" stroke-width="1.3"><rect x="5" y="5" width="9.2" height="11.1"/><rect x="9.8" y="7.9" width="9.2" height="11.1"/></g></svg><span class="mono">glazecode</span></a>
+    <div class="links">
+      <a href="../free-cursor-alternative/">vs Cursor</a>
+      <a href="../best-local-coding-model/">Which model?</a>
+      <a href="https://github.com/AlexOfTheForest/glazecode">GitHub</a>
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download</a>
+    </div>
+  </div>
+</nav>
+
+<article>
+  <p class="crumb"><a href="../">Glazecode</a> / Guides</p>
+  <h1>AI for Unity scripts with a local model</h1>
+  <p class="lead">Glazecode is a free code editor with an AI agent that runs on a model you choose: one on your own PC with Ollama, or a cloud model with your own key. Open a Unity project, describe what your game should do, and it writes the C# scripts where Unity expects them.</p>
+
+  <h2>What it does in a Unity project</h2>
+  <ul>
+    <li><b>It knows it's Unity.</b> A folder with <code>ProjectSettings/ProjectVersion.txt</code> or scene files is treated as a Unity project, and the AI gets Unity's rules instead of generic ones.</li>
+    <li><b>Scripts go where they belong:</b> in <code>Assets/Scripts/</code> or the folder your project already uses, one MonoBehaviour or ScriptableObject per file, named like its class. Editor-only code goes in an <code>Editor/</code> folder.</li>
+    <li><b>It leaves Unity's files alone.</b> The AI is told never to write <code>.meta</code> files, scenes, prefabs or materials, or anything in <code>Library/</code>, <code>Temp/</code>, <code>Logs/</code> or <code>ProjectSettings/</code>. Unity's cache folders, like <code>Library/</code> and <code>Temp/</code>, aren't even sent to the model.</li>
+    <li><b>Unity style:</b> settings you tweak in the Inspector become <code>[SerializeField]</code> private fields with headers and tooltips, components are cached in <code>Awake</code>, physics goes in <code>FixedUpdate</code>. It uses the new Input System only when your project has it.</li>
+    <li><b>It tells you the editor part.</b> After the code, it says which object gets the component, which fields to fill in and what to press Play for.</li>
+    <li><b>It builds on your code.</b> When it changes a script, it reuses the fields and checks that are already there instead of adding a second way to do the same thing.</li>
+  </ul>
+
+  <h2>Set it up</h2>
+  <ol>
+    <li><b>Install Glazecode</b> from the <a href="https://github.com/AlexOfTheForest/glazecode/releases/latest">releases page</a> (Windows, macOS or Linux).</li>
+    <li><b>Pick a model.</b> Click <b>Set up AI</b> and <b>Check my PC</b>: Glazecode recommends a coding model your computer runs well and downloads it with Ollama. Or connect a cloud model with your own API key. See <a href="../best-local-coding-model/">which model your PC can run</a>.</li>
+    <li><b>Open the project folder</b>, the one that contains <code>Assets</code> and <code>ProjectSettings</code>.</li>
+    <li><b>Optional: open scripts from Unity in Glazecode.</b> In Unity, go to Edit → Preferences → External Tools and choose Glazecode as the External Script Editor.</li>
+  </ol>
+
+  <h2>An example</h2>
+  <p>In the chat, in Agent mode: <i>"Add a double jump to my player."</i></p>
+  <p>Glazecode finds your player script, adds the extra jump on top of the ground check that's already there, with a <code>[SerializeField]</code> field for how many jumps are allowed in the air, and tells you to set that number in the Inspector and press Play. Every change shows as a diff you can undo.</p>
+
+  <h2>Checking the code</h2>
+  <p>Unity compiles your scripts itself when you switch back to it. If the .NET SDK is installed and your project has the <code>Assembly-CSharp.csproj</code> file Unity makes for code editors, Glazecode also builds it after each change, and when there are compile errors, the AI fixes them before you go back to Unity. Without those, it says the scripts are written and that Unity will compile them.</p>
+
+  <h2>Rules for your project</h2>
+  <p>Type <code>/rules</code> in the chat to write down what the AI should always follow in this project, for example <i>"Unity 2022.3, new Input System, never use FindObjectOfType"</i>. It's saved in <code>.glazecode/rules.md</code> and used in every chat and edit. If you already have an <code>AGENTS.md</code> or Cursor rules, those work too.</p>
+
+  <h2>Big projects</h2>
+  <p>A real game has more code than a local model can read at once. Glazecode sends the scripts your request is about in full and a map of the rest, and the model can ask for more files or search the project before it changes anything. Type <code>@</code> to point it at exact scripts or folders, like <code>@PlayerController.cs</code> or <code>@Assets/Scripts/Enemies/</code>.</p>
+
+  <h2>Also: Unreal, Godot and Roblox</h2>
+  <p>The same works for Unreal Engine C++ (<code>.uproject</code>), Godot (GDScript, typed and in Godot 4 style) and Roblox projects made with Rojo. Each gets its engine's own rules.</p>
+
+  <div class="cta">
+    <h2>Ready to try it?</h2>
+    <p>Free and open source. No account, no telemetry.</p>
+    <div class="row">
+      <a class="btn pri" href="https://github.com/AlexOfTheForest/glazecode/releases/latest">Download Glazecode</a>
+      <a class="btn sec" href="../best-local-coding-model/">Which model fits my PC?</a>
+    </div>
+  </div>
+
+  <div class="more">
+    <h2>More guides</h2>
+    <ul>
+      <li><a href="../local-ai-python-rust/">Local AI coding for Python, Rust and other languages</a></li>
+      <li><a href="../best-local-coding-model/">Which local AI model for coding can your PC run?</a></li>
+      <li><a href="../ollama-code-editor/">How to code with a local AI model using Ollama</a></li>
+    </ul>
+  </div>
+</article>
+
+<footer>
+  <div class="in">
+    <span>Glazecode · MIT licensed · Built on VSCodium</span>
+    <a href="https://github.com/AlexOfTheForest/glazecode/issues">Report a bug</a>
+    <a class="sp" href="https://ko-fi.com/AlexOfTheForest">Support on Ko-fi</a>
+  </div>
+</footer>
+</body>
+</html>
