@@ -1,6 +1,6 @@
 # Maintainer: AlexOfTheForest <https://github.com/AlexOfTheForest>
 pkgname=glazecode-bin
-pkgver=0.5.1
+pkgver=0.5.2
 pkgrel=1
 pkgdesc='Free, open-source AI code editor that runs on your own model (Ollama or your own API key). Based on VSCodium.'
 arch=('x86_64')
@@ -16,7 +16,7 @@ source=("Glazecode-linux-x64-${pkgver}.tar.gz::${url}/releases/download/v${pkgve
         "glazecode.png::https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v${pkgver}/build/assets/icon_512.png"
         "LICENSE::https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v${pkgver}/LICENSE"
         'glazecode.desktop')
-sha256sums=('4f1fe9234f2b5c1d98ca89867c4956db37ec2fd7f9bf41fe0bf89b52c99116a2'
+sha256sums=('055fea0a93116defac62d11ade3f1974be490ed8690f72313576f638e4ee356f'
             '5d0b58fbfe87710de6d781edb98138a7a5ea2a417c187ee8d3ea99c56f59fc75'
             '545d5186feee47d8d2d0b9eb3b888375ec52e8926c11cf6c6f50a53fed3e4a69'
             'be352b06bcc666ab43eecedbf44ba2d90174b88b733e44b4460de2434ecf36d9')

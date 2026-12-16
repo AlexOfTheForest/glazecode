@@ -56,6 +56,11 @@
     <keyword>llm</keyword>
   </keywords>
   <releases>
+    <release version="0.5.2" date="2026-12-16">
+      <description>
+        <p>Better code search in big projects</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-16">
       <description>
         <p>The AI runs commands with your OK, follows project rules, and takes @-mentions</p>
