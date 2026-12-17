@@ -56,6 +56,11 @@
     <keyword>llm</keyword>
   </keywords>
   <releases>
+    <release version="0.6.0" date="2026-12-17">
+      <description>
+        <p>Free AI through OpenRouter that switches by itself, and one-click updates on macOS and Linux.</p>
+      </description>
+    </release>
     <release version="0.5.2" date="2026-12-16">
       <description>
         <p>Better code search in big projects</p>

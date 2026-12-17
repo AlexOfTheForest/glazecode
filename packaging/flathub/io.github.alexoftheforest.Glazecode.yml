@@ -32,8 +32,8 @@ modules:
       - install -Dm644 io.github.alexoftheforest.Glazecode.metainfo.xml /app/share/metainfo/io.github.alexoftheforest.Glazecode.metainfo.xml
     sources:
       - type: archive
-        url: https://github.com/AlexOfTheForest/glazecode/releases/download/v0.5.2/Glazecode-linux-x64-0.5.2.tar.gz
-        sha256: 055fea0a93116defac62d11ade3f1974be490ed8690f72313576f638e4ee356f
+        url: https://github.com/AlexOfTheForest/glazecode/releases/download/v0.6.0/Glazecode-linux-x64-0.6.0.tar.gz
+        sha256: 66c7e4f3a7d5593bab03b31ee61d7807544489a6124479e933858fa4d0a7f220
         strip-components: 0
         x-checker-data:
           type: json
@@ -41,7 +41,7 @@ modules:
           version-query: .tag_name | sub("^v"; "")
           url-query: .assets[] | select(.name | test("^Glazecode-linux-x64-.*\\.tar\\.gz$")) | .browser_download_url
       - type: file
-        url: https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v0.5.2/build/assets/icon_512.png
+        url: https://raw.githubusercontent.com/AlexOfTheForest/glazecode/v0.6.0/build/assets/icon_512.png
         sha256: 5d0b58fbfe87710de6d781edb98138a7a5ea2a417c187ee8d3ea99c56f59fc75
       - type: file
         path: glazecode.sh
