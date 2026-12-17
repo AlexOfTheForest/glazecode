@@ -685,7 +685,9 @@ class ChatViewProvider {
     const tool = langs.tool(lang);
     if (!tool) return status(`${lang.name} isn't installed on this PC: ${lang.install}`, { error: true });
     const ctx = { root, tool, files: langs.sources(files.listProject(root, 300)) };
-    const cmd = lang.run(ctx) && runner.withArgs(lang.run(ctx), args);
+    const picked = langs.runRequest(lang, ctx, args);
+    if (picked.notice) return status(picked.notice, { error: true });
+    const cmd = picked.cmd && (picked.args.length ? runner.withArgs(picked.cmd, picked.args) : picked.cmd);
     if (!cmd) return status(`couldn't find where the program starts (${lang.rules[0].split(':')[0]})`, { error: true });
     for (const x of await langs.fixProject(root, lang, ctx.files.concat(files.listProject(root, 300).filter((f) => f === 'requirements.txt')))) {
       stats.count(`autofix.${x.kind}`);

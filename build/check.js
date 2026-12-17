@@ -982,6 +982,14 @@ const server = http.createServer((req, res) => {
       r3.code === 1 && r3.last && usageOk && again && again.code === 0 && /got \["add","buy milk"\]/.test(again.output)
         && JSON.stringify(R.withArgs(['cargo', 'run', '--quiet'], ['list'])) === '["cargo","run","--quiet","--","list"]'
         ? ok('run: a program that prints its usage asks for arguments, and a line typed in the Run tab runs it with them') : bad(`run args: ${JSON.stringify({ r3: r3.code, usageOk, again })}`);
+      const fileCtx = { root: udir, tool: ['python'], files: ['main.py', 'tools/convert.py'] };
+      const fileRun = L.runRequest(L.byId('python'), fileCtx, ['tools/convert.py', 'photos/', '--size', '800']);
+      const argRun = L.runRequest(L.byId('python'), fileCtx, ['add', 'buy milk']);
+      const rustRun = L.runRequest(L.byId('rust'), { root: udir, tool: ['cargo'], files: ['src/main.rs'] }, ['src/main.rs']);
+      JSON.stringify(fileRun.cmd) === '["python","-u","tools/convert.py","photos/","--size","800"]'
+        && argRun.args.join(' ') === 'add buy milk' && argRun.cmd && argRun.cmd.includes('main.py')
+        && /script languages/.test(rustRun.notice || '')
+        ? ok('run: /run <file> starts that script and keeps a missing file as arguments') : bad(`run file: ${JSON.stringify({ fileRun, arg: argRun.args, rust: rustRun.notice })}`);
     }
     // a real compiler, when this PC has one
     const pyTool = L.tool(L.byId('python'));
