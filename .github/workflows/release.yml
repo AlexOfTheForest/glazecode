@@ -50,7 +50,7 @@ jobs:
           $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '' }
           if ($v) { ./build/build.ps1 -AppVersion $v } else { ./build/build.ps1 }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: glazecode-windows
           path: |
@@ -77,7 +77,7 @@ jobs:
           command -v pkexec || { sudo apt-get update && sudo apt-get install -y pkexec; }
           sudo "$(which node)" build/check-update.js dist/*.deb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: glazecode-linux
           path: |
@@ -101,7 +101,7 @@ jobs:
       - name: Update a built copy the way the Update button does
         run: node build/check-update.js dist/*-darwin-arm64-*.dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: glazecode-macos
           path: dist/*.dmg
