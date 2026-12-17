@@ -67,9 +67,12 @@ const versionOf = (appRoot) => { try { return JSON.parse(fs.readFileSync(product
   check(await until(() => !fs.existsSync(dir) && fs.readdirSync(home).length === 1, 60), 'and everything it needed for that is removed');
   if (mac) {
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', target]);
-    const running = () => { try { return execFileSync('pgrep', ['-f', path.join(target, 'Contents', 'MacOS')], { encoding: 'utf8' }).trim(); } catch { return ''; } };
-    check(await until(running, 60), 'the new version starts');
-    for (const pid of running().split('\n').filter(Boolean)) { try { process.kill(Number(pid)); } catch { /* gone */ } }
+    const running = (part) => { try { return execFileSync('pgrep', ['-f', path.join(target, 'Contents', part)], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    // a window has a process of its own: the program alone could still be about to crash
+    check(await until(() => running('MacOS') && running('Frameworks/Glazecode Helper .Renderer.'), 90), 'the new version starts and opens a window');
+    await sleep(5000);
+    check(!!running('MacOS'), 'and stays open');
+    for (const pid of running('MacOS').split('\n').filter(Boolean)) { try { process.kill(Number(pid)); } catch { /* gone */ } }
     await sleep(2000);
   } else {
     check(fs.readFileSync(path.join(target, 'data', 'mine.txt'), 'utf8') === 'keep me' && fs.readFileSync(path.join(target, '.my notes'), 'utf8') === 'me too', 'your own files in the folder are still there');

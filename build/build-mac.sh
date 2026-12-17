@@ -64,6 +64,21 @@ for ARCH in arm64 x64; do
   plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
   plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 
+  # The app looks for its helpers by its own name ("Glazecode Helper (Renderer).app") and closes at once when they
+  # are called something else
+  for OLD in "$APP/Contents/Frameworks/"*" Helper"*.app; do
+    FROM="$(basename "$OLD" .app)"
+    TO="$NAME Helper${FROM#* Helper}"
+    HELPER="$APP/Contents/Frameworks/$TO.app"
+    [ "$FROM" = "$TO" ] || { mv "$OLD" "$HELPER"; mv "$HELPER/Contents/MacOS/$FROM" "$HELPER/Contents/MacOS/$TO"; }
+    plutil -replace CFBundleName -string "$TO" "$HELPER/Contents/Info.plist"
+    plutil -replace CFBundleExecutable -string "$TO" "$HELPER/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "$BUNDLE_ID.helper" "$HELPER/Contents/Info.plist"
+  done
+  for KIND in "" " (GPU)" " (Plugin)" " (Renderer)"; do
+    [ -x "$APP/Contents/Frameworks/$NAME Helper$KIND.app/Contents/MacOS/$NAME Helper$KIND" ] || { echo "Missing: $NAME Helper$KIND" >&2; exit 1; }
+  done
+
   # 4. Sign ad hoc: the files changed, so VSCodium's signature no longer matches, and Apple Silicon
   #    doesn't start apps without a valid signature
   codesign --force --deep --sign - "$APP"
