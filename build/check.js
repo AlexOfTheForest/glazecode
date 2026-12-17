@@ -1280,6 +1280,22 @@ const server = http.createServer((req, res) => {
         const all = [...win, ...A('Glazecode-darwin-arm64-1.0.0.dmg', 'Glazecode-darwin-x64-1.0.0.dmg', 'Glazecode-linux-x64-1.0.0.tar.gz')];
         U.ready(win, true, 'win32') && !U.ready(win, false, 'darwin', 'arm64') && U.ready(all, false, 'darwin', 'arm64') && !U.ready(A('Glazecode-darwin-x64-1.0.0.dmg'), false, 'darwin', 'arm64') && !U.ready(win, false, 'linux') && U.ready(all, false, 'linux')
           ? ok('updater: a new version is offered on each system only once its own download is there') : bad('updater per system');
+        const SI = require(path.join(ai, 'src', 'selfinstall.js'));
+        const rel = [...all, ...A('glazecode_1.0.0_amd64.deb')];
+        const name = (k, arch) => (SI.pickAsset(rel, k, arch) || {}).name;
+        name('mac', 'arm64') === 'Glazecode-darwin-arm64-1.0.0.dmg' && name('mac', 'x64') === 'Glazecode-darwin-x64-1.0.0.dmg' && name('tar') === 'Glazecode-linux-x64-1.0.0.tar.gz' && name('deb') === 'glazecode_1.0.0_amd64.deb'
+          && U.ready(rel, { kind: 'deb' }, 'linux') && !U.ready(all, { kind: 'deb' }, 'linux') && !U.ready(rel.filter((a) => a.name !== 'SHA256SUMS.txt'), { kind: 'mac' }, 'darwin', 'arm64')
+          ? ok('updater: macOS and Linux get the file they were installed from, and only with checksums') : bad('updater: file per system');
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-self-'));
+        const lin = path.join(home, 'Glazecode'), app = path.join(home, 'Glazecode.app');
+        fs.mkdirSync(path.join(lin, 'resources', 'app'), { recursive: true });
+        fs.mkdirSync(path.join(app, 'Contents', 'Resources', 'app'), { recursive: true });
+        fs.writeFileSync(path.join(lin, 'glazecode'), '');
+        const onLinux = (o) => SI.detect(path.join(lin, 'resources', 'app'), { platform: 'linux', arch: 'x64', env: {}, ...o });
+        const onMac = SI.detect(path.join(app, 'Contents', 'Resources', 'app'), { platform: 'darwin' });
+        onLinux().kind === 'tar' && onLinux().target === lin && !onLinux({ env: { FLATPAK_ID: 'x' } }) && !onLinux({ arch: 'arm64' }) && onMac.kind === 'mac' && onMac.target === app && !SI.detect('/opt/none/resources/app', { platform: 'linux', arch: 'x64', env: {} })
+          ? ok('updater: knows which copies can update themselves (not Flatpak, not a folder it cannot change)') : bad('updater: self install');
+        fs.rmSync(home, { recursive: true, force: true });
       }
       const H = require(path.join(ai, 'src', 'hints.js'));
       /does not exist/.test(H.hint('Failed to resolve import "./components/Menu" from "src/App.jsx"'))

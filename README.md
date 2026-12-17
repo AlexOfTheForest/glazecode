@@ -82,11 +82,11 @@ If Windows shows *"Windows protected your PC"*, that's because the download is n
 - **Ubuntu, Debian, Mint:** download **`glazecode_<version>_amd64.deb`** and install it with `sudo apt install ./glazecode_<version>_amd64.deb`. Glazecode then appears in your app menu, and `glazecode` works in a terminal.
 - **Any other distribution:** download **`Glazecode-linux-x64-<version>.tar.gz`**, unpack it anywhere and run `./Glazecode/glazecode`.
 
-On macOS and Linux, the **Update** button opens the release page so you can download the new version. GitHub Copilot works only in the Windows version for now; everything else works the same, including models on your own computer with [Ollama](https://ollama.com/download).
+GitHub Copilot works only in the Windows version for now; everything else works the same, including models on your own computer with [Ollama](https://ollama.com/download).
 
 ## Updates
 
-Glazecode checks for a new version a few seconds after every start. When one is out, you see it right away: a **New version available** strip with an **Update** button at the top of the chat, a badge on the chat icon, an **Update to x.y.z** button at the left of the status bar, and a card on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. Nothing installs without your click, and you can turn update checks and notices off in Settings → App → **Check for updates and show them**.
+Glazecode checks for a new version a few seconds after every start. When one is out, you see it right away: a **New version available** strip with an **Update** button at the top of the chat, a badge on the chat icon, an **Update to x.y.z** button at the left of the status bar, and a card on the home screen. One click downloads the installer from this repo's GitHub Releases, **verifies its SHA-256**, closes Glazecode, installs, and reopens it. Unsaved work is restored. It works the same on Windows, macOS and Linux (since 0.6.0). With the `.deb`, your system asks for your password. The Windows portable version, and copies from Flathub or the AUR, open the release page or update through their own store instead. Nothing installs without your click, and you can turn update checks and notices off in Settings → App → **Check for updates and show them**.
 
 ## Connect your model (2 minutes)
 
@@ -168,7 +168,7 @@ The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fe
 | `autocomplete.js` | Ghost-text completions. |
 | `setup.js` | "Connect model" flow, first-run look. |
 | `home.js` + `media/home.*` | Home screen. |
-| `updater.js` | Update check + verified one-click install. |
+| `updater.js`, `selfinstall.js` | Update check + verified one-click install. |
 
 ## Make an extension
 

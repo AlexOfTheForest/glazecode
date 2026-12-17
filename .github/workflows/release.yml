@@ -71,6 +71,12 @@ jobs:
           v=""; if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; fi
           bash build/build-linux.sh $v
 
+      - name: Update a built copy the way the Update button does
+        run: |
+          node build/check-update.js dist/*.tar.gz
+          command -v pkexec || { sudo apt-get update && sudo apt-get install -y pkexec; }
+          sudo "$(which node)" build/check-update.js dist/*.deb
+
       - uses: actions/upload-artifact@v4
         with:
           name: glazecode-linux
@@ -91,6 +97,9 @@ jobs:
         run: |
           v=""; if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; fi
           bash build/build-mac.sh $v
+
+      - name: Update a built copy the way the Update button does
+        run: node build/check-update.js dist/*-darwin-arm64-*.dmg
 
       - uses: actions/upload-artifact@v4
         with:

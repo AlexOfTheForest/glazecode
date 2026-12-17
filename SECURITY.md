@@ -20,7 +20,7 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
 | You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
 | A few seconds after every start, then every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
-| You click **Update and restart** | `github.com` release assets of this repo | Downloads the installer + `SHA256SUMS.txt` | Don't click it |
+| You click **Update and restart** | `github.com` release assets of this repo | Downloads the version for your system + `SHA256SUMS.txt` | Don't click it |
 
 **Requests made by the editor core (VSCodium), the same as in VSCodium:**
 - The extension marketplace ([Open VSX](https://open-vsx.org)) when you browse extensions, and periodically to check installed extensions for updates (`extensions.autoCheckUpdates`).
@@ -66,6 +66,8 @@ gh attestation verify .\Glazecode-Setup-x64-0.1.0.exe --repo AlexOfTheForest/gla
 ```
 
 The built-in updater does step 1 automatically and refuses any installer that doesn't match. If your current Glazecode is code-signed, it also refuses an installer signed by anyone else.
+
+On macOS and Linux the new version is unpacked and checked next to the old one, and the two change places after Glazecode has closed (`ai/src/selfinstall.js`). If that fails, the old one goes back. For the `.deb`, your system's package manager does the installation and asks for your password in its own window: Glazecode never sees it.
 
 ## About the Windows SmartScreen warning
 

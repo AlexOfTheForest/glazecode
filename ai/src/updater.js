@@ -1,5 +1,5 @@
 // Self-updater. Checks the project's GitHub Releases, downloads the new installer,
-// verifies it, then closes Glazecode, installs and reopens it.
+// verifies it, then closes Glazecode, installs and reopens it. How it's installed on macOS and Linux is in selfinstall.js.
 //
 // Safety:
 //  - Only ever downloads from the GitHub repo baked into the build (product.json → glazecodeRepo).
@@ -13,6 +13,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const log = require('./log');
+const selfinstall = require('./selfinstall');
 
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const changed = new vscode.EventEmitter();
@@ -29,9 +30,11 @@ function readAppInfo() {
   } catch { return null; }
 }
 
-/** Installed with our installer (not portable / not a dev run)? Then we can update in place. */
-function canSelfInstall() {
-  return info && process.platform === 'win32' && !process.env.VSCODE_PORTABLE && fs.existsSync(path.join(info.appDir, 'unins000.exe'));
+/** How this copy can update itself: { kind: 'win' | 'mac' | 'tar' | 'deb' }, or null for one that can't (portable on Windows, Flatpak, AUR, a dev run). */
+function selfInstall() {
+  if (!info) return null;
+  if (process.platform !== 'win32') return selfinstall.detect(vscode.env.appRoot);
+  return !process.env.VSCODE_PORTABLE && fs.existsSync(path.join(info.appDir, 'unins000.exe')) ? { kind: 'win' } : null;
 }
 
 function newer(a, b) {
@@ -49,6 +52,7 @@ function newer(a, b) {
  */
 function ready(assets, selfInstall, platform = process.platform, arch = process.arch) {
   const names = (assets || []).map((a) => a.name);
+  if (selfInstall && platform !== 'win32') return !!selfinstall.pickAsset(assets, selfInstall.kind, arch) && names.includes('SHA256SUMS.txt');
   if (platform === 'darwin') return names.some((n) => n.endsWith('.dmg') && n.includes(`-darwin-${arch === 'arm64' ? 'arm64' : 'x64'}-`));
   if (platform === 'linux') return names.some((n) => /-linux-x64-.*\.(tar\.gz|deb)$/i.test(n));
   const setup = names.some((n) => /Setup-x64-.*\.exe$/i.test(n));
@@ -79,9 +83,10 @@ async function check(manual = false) {
     const rel = await getJson(`https://api.github.com/repos/${info.repo}/releases/latest`, 'update check');
     const latest = String(rel.tag_name || '').replace(/^v/, '');
     const assets = rel.assets || [];
-    const setup = assets.find((a) => /Setup-x64-.*\.exe$/i.test(a.name));
+    const how = selfInstall();
+    const setup = how && how.kind !== 'win' ? selfinstall.pickAsset(assets, how.kind) : assets.find((a) => /Setup-x64-.*\.exe$/i.test(a.name));
     const sums = assets.find((a) => a.name === 'SHA256SUMS.txt');
-    if (latest && newer(latest, info.version) && !ready(assets, canSelfInstall())) {
+    if (latest && newer(latest, info.version) && !ready(assets, how)) {
       available = null;
       changed.fire();
       render();
@@ -187,15 +192,14 @@ async function install() {
   // check again first: the files may have been added since the last check
   await check(false);
   if (!available) { await check(true); return; }
-  if (!canSelfInstall() || !available.setup) { openReleaseNotes(); return; }
+  const how = selfInstall();
+  if (!how || !available.setup) { openReleaseNotes(); return; }
   if (!available.sums) {
     vscode.window.showErrorMessage('This release has no SHA256SUMS.txt, so it cannot be verified. Download it manually from GitHub.');
     return;
   }
   busy = true;
   render(); changed.fire();
-  const dir = path.join(os.tmpdir(), 'glazecode-update');
-  fs.mkdirSync(dir, { recursive: true });
   // The file we run gets a name made here from the version, never the name GitHub sends (that one is only
   // used to find its line in SHA256SUMS.txt)
   if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(available.version)) {
@@ -204,9 +208,14 @@ async function install() {
     vscode.window.showErrorMessage(`Update failed: unexpected version "${available.version}". Nothing was installed.`);
     return;
   }
-  const setupPath = path.join(dir, `Glazecode-Setup-${available.version}.exe`);
-  const sumsPath = path.join(dir, 'SHA256SUMS.txt');
+  let dir = '';
+  let next = null; // the new version, unpacked and waiting (macOS and Linux)
+  let handed = false; // the swap has started and cleans up after itself
   try {
+    if (how.kind === 'win') fs.mkdirSync(dir = path.join(os.tmpdir(), 'glazecode-update'), { recursive: true });
+    else dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glazecode-update-')); // /tmp is shared with other users: a new folder only this one can open
+    const setupPath = path.join(dir, how.kind === 'win' ? `Glazecode-Setup-${available.version}.exe` : selfinstall.fileName(how.kind, available.version));
+    const sumsPath = path.join(dir, 'SHA256SUMS.txt');
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Downloading Glazecode ${available.version}`, cancellable: true },
       async (progress, token) => {
@@ -224,26 +233,34 @@ async function install() {
       throw new Error(`Checksum mismatch for ${available.setup.name}. The download was deleted and nothing was installed.`);
     }
 
-    const current = await signature(process.execPath);
+    const current = how.kind === 'win' ? await signature(process.execPath) : {};
     if (current.status === 'Valid') {
-      const next = await signature(setupPath);
-      if (next.status !== 'Valid' || next.subject !== current.subject) {
+      const installer = await signature(setupPath);
+      if (installer.status !== 'Valid' || installer.subject !== current.subject) {
         fs.rmSync(setupPath, { force: true });
         throw new Error('The new installer is not signed by the same publisher as this copy of Glazecode. Nothing was installed.');
       }
     }
 
+    const working = (title, f) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, f);
+    if (how.kind === 'mac' || how.kind === 'tar') next = await working(`Preparing Glazecode ${available.version}…`, () => selfinstall.stage(how, setupPath, available.version));
+
     const ok = await vscode.window.showInformationMessage(
-      `Glazecode ${available.version} is downloaded and verified (SHA-256 ${actual.slice(0, 12)}…). Glazecode will close, update and reopen. Unsaved work is restored.`,
+      `Glazecode ${available.version} is downloaded and verified (SHA-256 ${actual.slice(0, 12)}…). ${how.kind === 'deb' ? 'Your system asks for your password to install it, then Glazecode closes and reopens.' : 'Glazecode will close, update and reopen.'} Unsaved work is restored.`,
       { modal: true },
       'Restart and update',
     );
     if (ok !== 'Restart and update') return;
-    spawn(setupPath, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/UPDATE'], { detached: true, stdio: 'ignore' }).unref();
+    if (how.kind === 'deb' && !await working(`Installing Glazecode ${available.version}…`, () => selfinstall.installDeb(setupPath))) return;
+    if (how.kind !== 'win') {
+      selfinstall.swapWhenClosed(next || { target: how.target }, { dir });
+      handed = true;
+    } else spawn(setupPath, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/UPDATE'], { detached: true, stdio: 'ignore' }).unref();
     setTimeout(() => vscode.commands.executeCommand('workbench.action.quit'), 800);
   } catch (e) {
     if (e.name !== 'AbortError') vscode.window.showErrorMessage(`Update failed: ${e.message}`);
   } finally {
+    if (!handed && how.kind !== 'win') for (const d of [dir, next && next.room]) if (d) fs.rm(d, { recursive: true, force: true }, () => {});
     busy = false;
     render(); changed.fire();
   }
