@@ -678,4 +678,34 @@ async function commandEnv(root, lang, say = () => {}) {
   return env;
 }
 
-module.exports = { commandEnv, usage, fixProject, capture, checkProject, sources, show, tailLines, stopProcess, LANGS, CODE_EXT, isCode, byId, fromText, fromFiles, program, tool, rules, planNote, lineErrors, crash, venvPython };
+const SCRIPT_FILE = new Set(['python', 'node', 'php', 'ruby', 'lua', 'shell']);
+
+/** A /run argument that names a file already in the project, or null. */
+function namedFile(ctx, word) {
+  if (!word || word.startsWith('-')) return null;
+  const rel = word.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!rel || rel.split('/').includes('..')) return null;
+  return (ctx.files || []).includes(rel) ? rel : null;
+}
+
+/**
+ * What /run should start. A first argument that is a project file runs that
+ * file for a script language and passes the rest as its arguments. The same
+ * request on a compiled language is refused. Anything else is the language's
+ * normal program, with the words still to be appended as arguments.
+ */
+function runRequest(lang, ctx, args = []) {
+  const file = namedFile(ctx, args[0]);
+  if (!file) return { cmd: lang.run ? lang.run(ctx) : null, args };
+  if (!SCRIPT_FILE.has(lang.id)) {
+    return { notice: '/run <file> only works for script languages (Python, Node, PHP, Ruby, Lua and shell).' };
+  }
+  const rest = args.slice(1);
+  if (lang.id === 'python') {
+    const py = fs.existsSync(venvPython(ctx.root)) ? [venvPython(ctx.root)] : ctx.tool;
+    return { cmd: [...py, '-u', file, ...rest], args: [] };
+  }
+  return { cmd: [...ctx.tool, file, ...rest], args: [] };
+}
+
+module.exports = { commandEnv, usage, fixProject, capture, checkProject, sources, show, tailLines, stopProcess, LANGS, CODE_EXT, isCode, byId, fromText, fromFiles, program, tool, rules, planNote, lineErrors, crash, venvPython, runRequest };
