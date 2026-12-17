@@ -129,6 +129,102 @@ const server = http.createServer((req, res) => {
     const fim = await providers.completeFim({ prompt: 'function add(a, b) {', suffix: '}', model: 'test-model' });
     fim === 'return a + b;' ? ok('fill-in-the-middle completion') : bad(`FIM got "${fim}"`);
 
+    {
+      // "Best free AI" on OpenRouter: only free models, best first, and the next one when a model can't answer
+      const or = require(path.join(ai, 'src', 'openrouter.js'));
+      const expect = (c, m) => (c ? ok(m) : bad(m));
+      const free = { prompt: '0', completion: '0' };
+      const tested = (n) => ({ artificial_analysis: { intelligence_index: n } });
+      const catalogue = [
+        { id: 'a/small-9b:free', context_length: 64000, pricing: free, benchmarks: tested(6) },
+        { id: 'a/best:free', context_length: 64000, pricing: free, benchmarks: tested(32), top_provider: { max_completion_tokens: 5000 } },
+        { id: 'a/good:free', context_length: 64000, pricing: free, benchmarks: tested(14) },
+        { id: 'a/untested:free', context_length: 64000, pricing: free },
+        { id: 'a/paid', context_length: 64000, pricing: { prompt: '0.000003', completion: '0.00001' }, benchmarks: tested(70) },
+        { id: 'a/per-request:free', context_length: 64000, pricing: { ...free, request: '0.1' }, benchmarks: tested(60) },
+        { id: 'a/not-free-anymore:free', context_length: 64000, pricing: { prompt: '0.000001', completion: '0' }, benchmarks: tested(60) },
+        { id: 'a/no-price:free', context_length: 64000, pricing: {}, benchmarks: tested(60) },
+        { id: '~a/best-latest:free', context_length: 64000, pricing: free, benchmarks: tested(60) },
+        { id: 'a/tiny-1.7b:free', context_length: 64000, pricing: free, benchmarks: tested(60) },
+        { id: 'a/songs:free', context_length: 64000, pricing: free, architecture: { output_modalities: ['text', 'audio'] } },
+        { id: 'a/over:free', context_length: 64000, pricing: free, expiration_date: '2020-01-01', benchmarks: tested(60) },
+      ];
+      const asked = [];
+      let act = {};
+      const say = (res, t, key = 'content') => res.write(`data: ${JSON.stringify({ choices: [{ delta: { [key]: t } }] })}\n\n`);
+      const fake = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          if (req.url === '/models') return res.end(JSON.stringify({ data: catalogue }));
+          if (req.url === '/key') { res.statusCode = /good-key/.test(req.headers.authorization) ? 200 : 401; return res.end(JSON.stringify({ data: { free_model_daily_requests: { limit: 50 } } })); }
+          const b = JSON.parse(body);
+          asked.push(b);
+          const a = act[b.model];
+          if (a && a.status) { res.writeHead(a.status, a.headers || {}); return res.end(JSON.stringify({ error: { code: a.status, message: a.message || 'no' } })); }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          if (a && a.think) say(res, a.think, 'reasoning');
+          if (a && a.text) say(res, a.text);
+          if (a) return res.end(a.empty ? 'data: [DONE]\n\n' : `data: ${JSON.stringify({ error: { code: 502, message: 'provider gone' } })}\n\n`);
+          say(res, 'hmm', 'reasoning');
+          say(res, `from ${b.model}`);
+          return res.end('data: [DONE]\n\n');
+        });
+      });
+      await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+      const keep = { baseUrl: settings.baseUrl, chatModel: settings.chatModel };
+      process.env.GLAZECODE_TEST_OPENROUTER = `http://127.0.0.1:${fake.address().port}`;
+      Object.assign(settings, { baseUrl: process.env.GLAZECODE_TEST_OPENROUTER, chatModel: or.AUTO });
+      const ask = async (plan = {}) => {
+        or.reset(); asked.length = 0; act = plan;
+        const used = [];
+        let finishes = 0;
+        try {
+          const text = await providers.chat({ messages: [{ role: 'user', content: 'hi' }], purpose: 'test', onModel: (m) => used.push(m), onFinish: () => { finishes++; } });
+          return { text, used, finishes };
+        } catch (error) { return { error, used, finishes }; }
+      };
+      try {
+        const ids = await providers.listModels('openai', settings.baseUrl, '');
+        expect(ids[0] === or.AUTO && or.names().join() === 'a/best:free,a/good:free,a/small-9b:free,a/untested:free', `free AI: only models that cost nothing, best first (got ${or.names().join()})`);
+        let r = await ask();
+        const sent = asked[0];
+        expect(r.text === '<think>hmm</think>\nfrom a/best:free' && asked.length === 1 && sent.model === 'a/best:free', 'free AI: the best free model answers');
+        expect(asked.every((b) => JSON.stringify(b.provider.max_price) === '{"prompt":0,"completion":0,"request":0}' && !b.models) && sent.max_tokens === 5000, 'free AI: every request has a price limit of 0 and keeps to the model\'s token limit');
+        r = await ask({ 'a/best:free': { status: 429 }, 'a/good:free': { think: 'let me see' } });
+        expect(r.text === '<think>let me seehmm</think>\nfrom a/small-9b:free' && r.used.length === 3 && r.finishes === 1, `free AI: a busy or broken model is skipped, its thinking never ends up in the answer (got ${JSON.stringify(r.text)})`);
+        asked.length = 0;
+        await providers.chat({ messages: [{ role: 'user', content: 'again' }], purpose: 'test' });
+        expect(asked.length === 1 && asked[0].model === 'a/small-9b:free', 'free AI: a model that just failed is left alone for a while');
+        r = await ask({ 'a/best:free': { empty: true } });
+        expect(/from a\/good:free$/.test(r.text), 'free AI: an empty answer goes to the next model');
+        r = await ask({ 'a/best:free': { text: 'half an ans' } });
+        expect(r.error && r.error.retryable && asked.length === 1, 'free AI: an answer that breaks off is never mixed with another model\'s');
+        r = await ask({ 'a/best:free': { status: 429, headers: { 'X-RateLimit-Reset': String(Date.now() + 5 * 3600 * 1000) } } });
+        expect(r.error && r.error.plan && !r.error.retryable && asked.length === 1 && /used up/.test(r.error.message), 'free AI: when the free requests of the day are used up it says so and stops trying');
+        r = await ask({ 'a/best:free': { status: 429, headers: { 'X-RateLimit-Reset': String(Date.now() + 30 * 1000) } } });
+        expect(r.error && r.error.retryable && asked.length === 1, 'free AI: the limit per minute waits instead of trying other models');
+        r = await ask({ 'a/best:free': { status: 401 } });
+        expect(providers.isAuthError(r.error) && asked.length === 1, 'free AI: a refused key asks for a new one');
+        const all = (x) => Object.fromEntries(or.names().map((m) => [m, x]));
+        r = await ask(all({ status: 404, message: 'No endpoints found matching your data policy' }));
+        expect(r.error && /settings\/privacy/.test(r.error.message), 'free AI: blocked by the account\'s privacy settings, says where to change it');
+        r = await ask(all({ status: 503 }));
+        const first = asked.length;
+        await providers.chat({ messages: [{ role: 'user', content: 'again' }], purpose: 'test' }).catch(() => {});
+        expect(r.error && r.error.retryable && first === 4 && asked.length === first + 2, 'free AI: when every model is busy, trying again costs few requests');
+        let refused = null;
+        try { await providers.checkOpenRouterKey(settings.baseUrl, 'bad'); } catch (e) { refused = e; }
+        expect(providers.isAuthError(refused) && await providers.checkOpenRouterKey(settings.baseUrl, 'good-key') === 50, 'free AI: the key is checked when connecting');
+        expect(!or.isAuto('https://example.com/v1', or.AUTO) && fs.readFileSync(path.join(ai, 'media', 'chat.js'), 'utf8').includes(`'${or.AUTO}'`), 'free AI: only on OpenRouter, and the chat knows its name');
+      } finally {
+        Object.assign(settings, keep);
+        delete process.env.GLAZECODE_TEST_OPENROUTER;
+        or.reset();
+        fake.close();
+      }
+    }
+
     const models = await providers.listModels('openai', settings.baseUrl, '');
     models.join(',') === 'a-model,b-model' ? ok('model listing (sorted)') : bad(`models: ${models}`);
 
@@ -543,6 +639,23 @@ const server = http.createServer((req, res) => {
       global.planReply = '1. Set up the skeleton\n2. Add the breed list\n3. Add the facts section';
       expect(/Bread baked before sunrise/.test(stepTexts[1]) && /#9c4a3c/.test(stepTexts[3]) && chat.posts.some((m) => m.type === 'notice' && /Young Serif \+ Plus Jakarta Sans/.test(m.text)), 'website: steps carry the brief and the chat shows the chosen design');
 
+      {
+        // the words look like a website, but the model says it isn't one: a program is planned, no website files are written
+        const W = require(path.join(ai, 'src', 'website.js'));
+        const goal = 'make something that checks my web page for broken links';
+        chat = make([]);
+        let wrote = false;
+        chat.ensureRoot = () => { wrote = true; return os.tmpdir(); };
+        const plan0 = chat.makePlan.bind(chat);
+        chat.makePlan = (g) => { if (chat.notWeb === g) global.planReply = '1. Set up main.py\n2. Check every link'; return plan0(g); };
+        global.planReply = 'NOT A WEBSITE';
+        await chat.send(goal);
+        expect(plan.isWebsite(goal) && !wrote && !chat.plan.web && chat.plan.state === 'done' && ['python', 'node'].includes(chat.plan.lang) && chat.calls.length === 2 && !chat.websiteWork(null)
+          && chat.posts.some((m) => m.type === 'planCancel' && /isn't a website/.test(m.note || '')), 'website: when the AI says the request is not a website, a program is built instead');
+        expect(W.refused('**NOT A WEBSITE**') && !W.refused('Name: Not a Website\nColours: #fff') && !W.refused('Not a website builder\nHeadline: Hi') && !W.refused(''), 'website: a real brief is never taken for a no');
+        global.planReply = '1. Set up the skeleton\n2. Add the breed list\n3. Add the facts section';
+      }
+
       chat = make(['ok', 'stopped']);
       await chat.send('make an app about cats with a gallery');
       expect(chat.plan.state === 'paused' && chat.plan.index === 1 && chat.plan.steps[1].status === 'paused' && chat.calls.length === 2, 'plan: a stopped step pauses the plan');
@@ -753,6 +866,18 @@ const server = http.createServer((req, res) => {
     !off.length ? ok('languages: a project is recognised by its files (Cargo.toml, go.mod, .csproj, …), a website by its pages') : bad(`languages from files: ${off.map(([l]) => l.join(',')).join('; ')}`);
     L.program('a discord bot that greets people') && L.program('script that renames files') && !L.program('a website for my bakery') && P.needsPlan('build a cli tool that converts csv to json', { projectFiles: 0 })
       ? ok('languages: a script, bot or tool without a named language is a program, and gets a plan') : bad('languages: programs');
+    {
+      const no = ['start building a pen test tool a software no web', 'make me a notes app, not a website', 'build a budget app without a web page', "i don't want a website, make a program for invoices",
+        'urob mi program na faktúry, nie web', 'sprav mi aplikáciu bez webu', 'mach mir ein programm, keine webseite', 'a timer app that is not web based'];
+      const yes = ['make a website for my bakery with no web shop', 'website for my software company', 'a landing page, not a blog', 'not just a website, a web shop', 'chcem web pre psí obchod', 'a website with no web fonts', 'site for my no-nonsense gym'];
+      const wrongNo = no.filter((t) => P.isWebsite(t) || !P.noWebsite(t));
+      const wrongYes = yes.filter((t) => !P.isWebsite(t) || P.noWebsite(t));
+      !wrongNo.length && !wrongYes.length && P.needsPlan(no[0]) && L.program('a password manager software') && !P.noWebsite('a todo app')
+        ? ok('languages: "no web" or "not a website" is a program, and a website without a web shop is still a website') : bad(`no web: ${[...wrongNo, ...wrongYes].join('; ')}`);
+      const chatCode = fs.readFileSync(path.join(ai, 'src', 'chat.js'), 'utf8');
+      /!this\.notWebsite\(text\) && \(list\.length/.test(chatCode) && /notWebsite\(this\.lastUserText\(\)\)\) return false/.test(chatCode)
+        ? ok('languages: the chat skips the website steps and design rules then') : bad('no web: chat wiring');
+    }
     const samples = [
       ['go', '# demo\n./main.go:7:2: undefined: count\n', 'main.go:7:2 undefined: count'],
       ['rust', 'src/main.rs:3:20: error[E0425]: cannot find value `y` in this scope\nerror: could not compile', 'src/main.rs:3:20 error[E0425]: cannot find value `y` in this scope'],

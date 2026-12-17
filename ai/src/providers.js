@@ -8,6 +8,7 @@ const vscode = require('vscode');
 const log = require('./log');
 const chatgpt = require('./chatgpt');
 const copilot = require('./copilot');
+const openrouter = require('./openrouter');
 
 let secrets;
 function init(context) { secrets = context.secrets; chatgpt.init(context); copilot.init(context); }
@@ -66,6 +67,8 @@ async function httpError(res, url) {
   const err = new Error(`HTTP ${res.status} ${res.statusText} from ${url}${detail ? `\n${detail}` : ''}`);
   err.status = res.status;
   err.retryable = RETRYABLE.has(res.status);
+  err.retryAfter = Number(res.headers.get('retry-after')) || 0;
+  err.limitReset = Number(res.headers.get('x-ratelimit-reset')) || 0;
   return err;
 }
 
@@ -75,6 +78,7 @@ function friendly(e, url) {
   const cause = e.cause && (e.cause.code || e.cause.message);
   const err = new Error(`Could not reach ${url}${cause ? ` (${cause})` : ''}. Is your model server running?`);
   err.cause = e;
+  err.unreachable = true;
   err.retryable = true;
   return err;
 }
@@ -119,6 +123,7 @@ async function* streamChat(opts) {
   const model = opts.model || c.chatModel;
   if (!c.baseUrl || !model) throw new NotConfiguredError();
   if (c.apiType === 'copilot') { yield* copilotChat(opts, model); return; }
+  if (openrouter.isAuto(c.baseUrl, model)) { yield* freeChat(opts, c); return; }
   const temperature = opts.temperature ?? c.temperature;
   const maxTokens = opts.maxTokens || c.maxTokens;
 
@@ -138,6 +143,7 @@ async function* streamChat(opts) {
     const messages = opts.system ? [{ role: 'system', content: opts.system }, ...opts.messages] : opts.messages;
     body = { model, messages, stream: true, temperature, max_tokens: maxTokens };
     if (opts.stop) body.stop = opts.stop;
+    if (opts.extras) Object.assign(body, opts.extras);
     extract = openaiDelta;
   }
 
@@ -148,6 +154,7 @@ async function* streamChat(opts) {
   let text = '';
   let finish = null;
   let thinking = false;
+  const [OPEN, CLOSE] = opts.think || ['<think>', '</think>\n'];
   let outcome = { error: 'stopped by user' };
   try {
     let res;
@@ -165,15 +172,15 @@ async function* streamChat(opts) {
         if (j.type === 'error' || j.type === 'response.failed') throw chatgpt.errorFrom(0, j.type === 'error' ? j : (j.response || {}));
         if (j.type === 'response.completed') { completed = true; finish = 'stop'; }
         if (j.type === 'response.incomplete') { completed = true; finish = 'length'; }
-        if (j.type === 'response.reasoning_summary_text.delta' && !text) { if (!thinking) { thinking = true; yield '<think>'; } yield j.delta || ''; }
+        if (j.type === 'response.reasoning_summary_text.delta' && !text) { if (!thinking) { thinking = true; yield OPEN; } yield j.delta || ''; }
       }
-      if (j.error) throw new Error(typeof j.error === 'string' ? j.error : (j.error.message || JSON.stringify(j.error)));
+      if (j.error) throw Object.assign(new Error(typeof j.error === 'string' ? j.error : (j.error.message || JSON.stringify(j.error))), { code: j.error.code });
       const fr = (j.choices && j.choices[0] && j.choices[0].finish_reason) || (j.type === 'message_delta' && j.delta && j.delta.stop_reason);
       if (fr) finish = fr === 'max_tokens' ? 'length' : fr;
       const r = reasoningDelta(j);
-      if (r && !text) { if (!thinking) { thinking = true; yield '<think>'; } yield r; }
+      if (r && !text) { if (!thinking) { thinking = true; yield OPEN; } yield r; }
       const d = extract(j);
-      if (d) { if (thinking) { thinking = false; yield '</think>\n'; } text += d; yield d; }
+      if (d) { if (thinking) { thinking = false; yield CLOSE; } text += d; yield d; }
     }
     if (!completed) throw Object.assign(new Error('The connection to ChatGPT ended before the answer was complete.'), { retryable: true });
     outcome = { status: res.status };
@@ -184,6 +191,68 @@ async function* streamChat(opts) {
   } finally {
     log.finish(entry, { response: text, ...outcome });
   }
+}
+
+const FIRST_WORD_MS = 60 * 1000; // a free model that says nothing for this long is too busy
+const THINK = ['\0think', '\0answer']; // marks no model can write itself
+const answerOf = (t) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
+
+/**
+ * "Best free AI" on OpenRouter: the best free model answers, and when it can't, the next one does.
+ * Once part of the answer is out it can't start over with another model: then the error goes to the caller,
+ * which continues the answer, and that request picks a model that works.
+ */
+async function* freeChat(opts, c) {
+  if (openrouter.stale()) {
+    try { await listModels(c.apiType, c.baseUrl, undefined, c.extraHeaders); } catch (e) { if (!openrouter.names().length) throw e; }
+  }
+  let last = null;
+  // however many models think before one answers, the caller gets a single <think> block at the start
+  let thought = '';
+  for (const m of openrouter.candidates()) {
+    let out = '';
+    let thinking = false;
+    let finish = null;
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(new Error(`${m.id} did not answer within ${FIRST_WORD_MS / 1000} seconds`)), FIRST_WORD_MS);
+    if (opts.onModel) opts.onModel(m.id);
+    try {
+      for await (const d of streamChat({
+        ...opts,
+        model: m.id,
+        think: THINK,
+        extras: openrouter.extras(m, opts.maxTokens || c.maxTokens),
+        signal: opts.signal ? AbortSignal.any([opts.signal, late.signal]) : late.signal,
+        onFinish: (r) => { finish = r; },
+      })) {
+        clearTimeout(timer);
+        if (d === THINK[0] || d === THINK[1]) {
+          thinking = d === THINK[0];
+          if (thinking && !thought) { thought = 'open'; yield '<think>'; }
+          continue;
+        }
+        if (thinking) { if (thought === 'open') yield d; continue; }
+        if (thought === 'open') { thought = 'closed'; yield '</think>\n'; }
+        out += d;
+        yield d;
+      }
+      if (answerOf(out)) { if (opts.onFinish) opts.onFinish(finish); return; }
+      last = new Error(`${m.id} sent an empty answer`);
+    } catch (e) {
+      if (opts.signal && opts.signal.aborted) throw e;
+      if (late.signal.aborted) last = late.signal.reason;
+      else if (e.unreachable) throw e; // no internet: the other models can't be reached either
+      else {
+        if (!e.status && e.code) e.status = Number(e.code) || undefined;
+        const end = openrouter.final(e);
+        if (end) throw end;
+        last = e;
+      }
+      if (answerOf(out)) { openrouter.rest(m.id, last); throw Object.assign(last, { status: undefined, retryable: true }); }
+    } finally { clearTimeout(timer); }
+    openrouter.rest(m.id, last);
+  }
+  throw openrouter.allFailed(last);
 }
 
 /** Copilot runs through GitHub's own runtime instead of HTTP; the log still shows what was asked and answered. */
@@ -257,8 +326,29 @@ async function listModels(apiType, baseUrl, key, extraHeaders = config().extraHe
     if (!res.ok) throw await httpError(res, url);
     const j = await res.json();
     const ids = (Array.isArray(j) ? j : j.data || j.models || []).map((m) => m.id || m.name).filter(Boolean).sort();
+    if (openrouter.is(baseUrl)) { openrouter.learn(j.data); ids.unshift(openrouter.AUTO); }
     log.finish(entry, { response: ids.join('\n'), status: res.status });
     return ids;
+  } catch (e) {
+    log.finish(entry, { error: e.message });
+    throw e;
+  }
+}
+
+/** OpenRouter lists its models without looking at the key, so the key is checked here. Returns how many free requests a day it gets. */
+async function checkOpenRouterKey(baseUrl, key) {
+  const url = `${baseUrl.replace(/\/+$/, '')}/key`;
+  const headers = { Authorization: `Bearer ${key}` };
+  const entry = log.start({ purpose: 'check key', method: 'GET', url, headers });
+  try {
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+    } catch (e) { throw friendly(e, url); }
+    if (!res.ok) throw await httpError(res, url);
+    const { data } = await res.json();
+    log.finish(entry, { response: 'the key works', status: res.status });
+    return ((data && data.free_model_daily_requests) || {}).limit || 0;
   } catch (e) {
     log.finish(entry, { error: e.message });
     throw e;
@@ -286,4 +376,4 @@ function isPlainHttpRemote(url) {
 
 const isAuthError = (e) => e && (e.status === 401 || e.status === 403);
 
-module.exports = { isPlainHttpRemote, isAuthError, init, config, getApiKey, storeApiKey, streamChat, chat, completeFim, listModels, cleanCode, NotConfiguredError };
+module.exports = { isPlainHttpRemote, isAuthError, init, config, getApiKey, storeApiKey, streamChat, chat, completeFim, listModels, checkOpenRouterKey, cleanCode, NotConfiguredError };

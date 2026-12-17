@@ -9,6 +9,7 @@ const copilot = require('./copilot');
 const chats = require('./chats');
 const localai = require('./localai');
 const connections = require('./connections');
+const openrouter = require('./openrouter');
 
 let panel;
 let pendingSection = null;
@@ -325,6 +326,20 @@ async function localSetup(context, modelId) {
   }
 }
 
+/** OpenRouter: no model to choose. The best free one is used, and Glazecode switches by itself. */
+async function connectFree(context, p, key, perDay) {
+  await providers.storeApiKey(p.baseUrl, key);
+  const cfg = vscode.workspace.getConfiguration('glazecode');
+  const model = openrouter.AUTO;
+  await dropExtraHeaders(cfg);
+  await connections.forget(context.globalState, p.baseUrl); // a list from before may have models that cost money
+  await connections.remember(context.globalState, { apiType: p.apiType, baseUrl: p.baseUrl, model, models: openrouter.names(), maxContextChars: 60000, autocompleteMode: 'chat' });
+  const set = { apiType: p.apiType, baseUrl: p.baseUrl, chatModel: model, maxContextChars: 60000, 'autocomplete.mode': 'chat', 'autocomplete.model': '' };
+  for (const [k, v] of Object.entries(set)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+  post({ type: 'cloud', id: p.id, ok: true, text: `Connected. Only free models are used, best first (now ${openrouter.names()[0]}).${perDay ? ` Your account gets ${perDay} free requests a day.` : ''}` });
+  pushState(context);
+}
+
 async function cloudConnect(context, id) {
   const p = localai.CLOUD.find((x) => x.id === id);
   if (!p) return;
@@ -338,12 +353,18 @@ async function cloudConnect(context, id) {
   if (!key) return post({ type: 'cloud', id, ok: false, cancelled: true });
   post({ type: 'cloud', id, busy: true, text: 'checking the key…' });
   let ids;
+  let perDay = 0;
   try {
+    if (p.id === 'openrouter') perDay = await providers.checkOpenRouterKey(p.baseUrl, key.trim());
     ids = await providers.listModels(p.apiType, p.baseUrl, key.trim(), {});
   } catch (e) {
     return post({ type: 'cloud', id, ok: false, text: providers.isAuthError(e) ? 'The key was refused. Check that you copied all of it.' : String(e.message || e).split('\n')[0] });
   }
   if (!ids.length) return post({ type: 'cloud', id, ok: false, text: 'The key works, but this account has no models available.' });
+  if (p.id === 'openrouter') {
+    if (!openrouter.names().length) return post({ type: 'cloud', id, ok: false, text: 'OpenRouter has no free models right now. Try again later.' });
+    return connectFree(context, p, key.trim(), perDay);
+  }
   const sorted = localai.sortModels(p, ids);
   const pick = await vscode.window.showQuickPick(sorted.map((m, i) => ({ label: m, description: i === 0 ? 'suggested for code' : '' })), {
     title: `${p.name}: which model should Glazecode use?`, placeHolder: 'The first one is a good choice for building apps', ignoreFocusOut: true,

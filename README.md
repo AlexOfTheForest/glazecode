@@ -96,6 +96,8 @@ One click installs [Ollama](https://ollama.com) (its installer must be signed by
 Low on space? Click **Use another drive…** to keep the models on a different disk; models you already downloaded are moved for you.
 If your PC is too weak for local AI, it says so and offers cloud providers instead (OpenRouter, Anthropic, OpenAI, Google Gemini, xAI Grok, Groq, Mistral, GitHub Models, DeepSeek). These need an API key from the provider and are paid per use or have a free tier. **GitHub Models** only needs a GitHub account (free with daily limits; GitHub Copilot plans get higher limits).
 
+**Want it free without a strong PC?** Pick **OpenRouter** in Set up AI and paste a [free key](https://openrouter.ai/keys). There is no model to choose: Glazecode always uses the best free model, going by the test results OpenRouter publishes, and switches by itself when one is busy or gone. Models that cost money are never used. OpenRouter allows 50 free requests a day for all free models together, so suggestions while you type are off. The companies behind free models may keep what you send or learn from it, so don't use them for private code.
+
 **Already pay for ChatGPT?** Click **Continue with ChatGPT** in Set up AI and sign in on OpenAI's own page. Glazecode then uses your Plus, Pro, Business or Go plan instead of an API key, through OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). Glazecode never sees your password, the sign-in is kept in the Windows Credential Manager, and requests count toward the same limits as ChatGPT and Codex. OpenAI still calls this a preview.
 
 **Have GitHub Copilot?** It's free for students with the [GitHub Student Developer Pack](https://education.github.com/pack). Click **Set up Copilot** in Set up AI: Glazecode downloads GitHub's official Copilot add-on once (about 95 MB, checked against pinned checksums), signs in with your GitHub account, and lets you pick from your plan's models. Each message counts as one request on your Copilot plan, so suggestions while you type are turned off for Copilot (and for ChatGPT plans).
@@ -159,6 +161,7 @@ The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fe
 | File | What it does |
 |---|---|
 | `providers.js` | The only code that talks to a model. OpenAI-compatible + Anthropic streaming, FIM, model listing. |
+| `openrouter.js` | Picks the best free model on OpenRouter and what to do when one fails. |
 | `log.js` | The traffic log. Every call in `providers.js` goes through it. |
 | `chat.js` + `media/chat.*` | Chat panel. |
 | `inlineEdit.js` | `Ctrl+I` edits and "Apply" from chat, shown as a diff. |

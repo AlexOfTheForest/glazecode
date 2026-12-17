@@ -6,6 +6,7 @@ const providers = require('./providers');
 const localai = require('./localai');
 const chatgpt = require('./chatgpt');
 const copilot = require('./copilot');
+const openrouter = require('./openrouter');
 const ICONS = require('./brandicons');
 
 const KEY = 'glazecode.connections';
@@ -84,9 +85,18 @@ async function refresh(state, baseUrl) {
     new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000)),
   ]);
   const p = localai.CLOUD.find((x) => x.id === c.provider);
+  const current = providers.config().baseUrl === c.baseUrl ? providers.config().chatModel : '';
+  if (openrouter.is(c.baseUrl)) {
+    // the free ones, best first. On automatic, models that cost money aren't even in the menu, so none is picked by accident
+    const free = [openrouter.AUTO, ...openrouter.names()];
+    const own = current === openrouter.AUTO ? [] : [...(current ? [current] : []), ...c.models.filter((m) => ids.includes(m))];
+    c.models = [...new Set([...free, ...own])].slice(0, 40);
+    c.checked = Date.now();
+    await save(state, all);
+    return c;
+  }
   // OpenAI lists a plan's models best first, so that order is kept
   const fresh = p ? localai.sortModels(p, ids).slice(0, 12) : c.provider === 'chatgpt' || c.provider === 'copilot' ? ids.slice(0, 16) : ids.slice().sort().slice(0, 40);
-  const current = providers.config().baseUrl === c.baseUrl ? providers.config().chatModel : '';
   // keep models picked earlier even if the short list leaves them out
   c.models = [...new Set([...(current ? [current] : []), ...fresh, ...c.models.filter((m) => ids.includes(m))])].slice(0, 40);
   c.checked = Date.now();

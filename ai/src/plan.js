@@ -2,8 +2,8 @@
 // Small steps keep every reply short, which matters for slow self-hosted models and dropped connections.
 'use strict';
 
-const BUILD = /\b(make|build|create|generate|code|write|develop|design|set ?up|want|need|would like|erstell\w*|mach\w*|bau\w*|programmier\w*|entwickl\w*|möchte|brauche|will|sprav\w*|urob\w*|vytvor\w*|naprogramuj\w*|chcem|chcel\w*|potrebujem|chci|potřebuj\w*|vytvoř\w*|zrób|zrob\w*|stwórz|chcę|potrzebuj\w*)(?=\s|$|[,.!])/i;
-const THING = /\b(web ?site|site|web ?app|app|application|page|landing|portfolio|shop|store|game|dashboard|blog|project|tool|clone|program|script|cli|bot|api|server|backend|library|webseite|seite|spiel|anwendung|projekt|programm|skript|aplikáci\w*|program\w*)\b/i;
+const BUILD = /\b(make|making|build|building|create|creating|generate|code|coding|write|writing|develop|developing|design|set ?up|want|need|would like|erstell\w*|mach\w*|bau\w*|programmier\w*|entwickl\w*|möchte|brauche|will|sprav\w*|urob\w*|vytvor\w*|naprogramuj\w*|chcem|chcel\w*|potrebujem|chci|potřebuj\w*|vytvoř\w*|zrób|zrob\w*|stwórz|chcę|potrzebuj\w*)(?=\s|$|[,.!])/i;
+const THING = /\b(web ?site|site|web ?app|app|application|page|landing|portfolio|shop|store|game|dashboard|blog|project|tool|clone|program|software|script|cli|bot|api|server|backend|library|webseite|seite|spiel|anwendung|projekt|programm|skript|aplikáci\w*|program\w*)\b/i;
 const QUESTION = /^\s*(what|why|how|when|where|who|which|is|are|can|could|does|do|explain|was|warum|wie|wann|wo|wer|welche|erkl\w*)\b[^]*\?\s*$/i;
 
 /**
@@ -31,8 +31,13 @@ Reply with ONLY a numbered list, one short line per step (imperative, at most 15
 
 const WEB = /(\b(web ?site|site|landing|page|homepage|portfolio|shop|store|blog|webseite|seite|web|strona|stron\S*)\b|web\s?str[aá]nk|str[aá]nk[uyaie]|webov)/i;
 const NOT_WEB = /\b(game|spiel|dashboard|calculator|rechner|cli|api|bot|script)\b/i;
+// "no web", "not a website", "without a web page", "nie web", "keine webseite": the word is there, but it's what the user doesn't want
+const NO = /(^|[^\p{L}])(?:no|not|non|without|instead of|rather than|(?:don'?t|do not) (?:want|need|make|build|create)|nie|ne|bez|žiadn\p{L}*|žádn\p{L}*|żadn\p{L}*|nechce\p{L}*|nechci|kein\p{L}*|nicht|ohne)(?:\s+(?:a|an|the|any|in|on|as|to|be|it|for|je|ein\p{L}*|im|auf))*[\s-]+(?:web(?!\s?(?:fonts?|search|sockets?|hooks?|workers?|storage))[\p{L}]*(?:[\s-](?:sites?|pages?|apps?|shops?|ui|based|str[aá]n\p{L}*))?|sites?|homepage|stron\p{L}*|str[aá]nk\p{L}*)(?!\p{L})/giu;
+const wanted = (text) => String(text || '').replace(/’/g, "'").replace(NO, '$1 ');
 /** A request for a website (not a game or a tool), where the look matters most. */
-function isWebsite(text) { return WEB.test(String(text || '')) && !NOT_WEB.test(String(text || '')); }
+function isWebsite(text) { const t = wanted(text); return WEB.test(t) && !NOT_WEB.test(t); }
+/** The user says in so many words that it must not be a website. */
+function noWebsite(text) { const t = String(text || '').replace(/’/g, "'"); return wanted(t) !== t && !WEB.test(wanted(t)); }
 
 /** Steps from a numbered (or bulleted) list in the model's reply. */
 function parsePlan(text) {
@@ -64,4 +69,4 @@ function stepLabel(steps, i) {
   return `Step ${i + 1}/${steps.length} · ${steps[i]}`;
 }
 
-module.exports = { needsPlan, PLANNER_PROMPT, isWebsite, parsePlan, stepPrompt, stepLabel };
+module.exports = { needsPlan, PLANNER_PROMPT, isWebsite, noWebsite, parsePlan, stepPrompt, stepLabel };

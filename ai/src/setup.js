@@ -1,6 +1,7 @@
 // "Connect AI Model" flow and first-run experience.
 const vscode = require('vscode');
 const providers = require('./providers');
+const openrouter = require('./openrouter');
 
 const PRESETS = [
   { label: '$(account) Sign in with ChatGPT', description: 'use your ChatGPT Plus or Pro plan, no API key', chatgpt: true },
@@ -73,7 +74,8 @@ async function configureModel() {
     ...models.filter((m) => m !== chatModel).map((m) => ({ label: m, value: m, description: /coder|code|starcoder|deepseek/i.test(m) ? 'coder model' : '' })),
     { label: 'Turn autocomplete off', value: null },
   ];
-  const ac = await vscode.window.showQuickPick(acItems, {
+  // the free models only get so many requests a day, so there are no suggestions while typing on them
+  const ac = openrouter.isAuto(baseUrl, chatModel) ? { value: '' } : await vscode.window.showQuickPick(acItems, {
     title: 'Autocomplete model (optional)',
     placeHolder: 'A small, fast coder model works best (e.g. qwen2.5-coder:1.5b)',
   });

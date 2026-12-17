@@ -612,9 +612,13 @@ class ChatViewProvider {
     return dir;
   }
 
+  /** The user said it isn't a website, or the model did when it read the request (see makeWebsitePlan). */
+  notWebsite(text) { return planner.noWebsite(text) || this.notWeb === text; }
+
   /** Building or changing a website? Then the design rules come along (they cost tokens, so not for other work). */
   websiteWork(snap) {
     if (this.plan && this.plan.web) return true;
+    if ((this.plan && this.plan.lang) || this.notWebsite(this.lastUserText())) return false;
     if (planner.isWebsite(this.lastUserText())) return true;
     return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !langs.fromFiles(snap.list);
   }
@@ -630,7 +634,7 @@ class ChatViewProvider {
     if (onDisk) return onDisk;
     const named = langs.fromText(text);
     if (named) return named;
-    if (list.length >= 3 || planner.isWebsite(text) || !langs.program(text)) return null;
+    if (!this.notWebsite(text) && (list.length >= 3 || planner.isWebsite(text) || !langs.program(text))) return null;
     return langs.tool(langs.byId('python')) || !langs.tool(langs.byId('node')) ? langs.byId('python') : langs.byId('node');
   }
 
@@ -982,6 +986,14 @@ class ChatViewProvider {
       this.save();
       return;
     }
+    // the words looked like a website, but the model that read the whole request says it isn't one: plan a program instead
+    if (!failed && website.refused(stripThink(text))) {
+      this.notWeb = goal;
+      this.plan = null;
+      const lang = this.langFor(this.root(), goal);
+      this.post({ type: 'planCancel', note: `This isn't a website, so Glazecode builds it as a program${lang ? ` in ${lang.name}` : ''}.` });
+      return this.makePlan(goal);
+    }
     // Even without a usable brief (server error, odd reply) the site gets a look: parseBrief fills the gaps.
     // the next site shouldn't look like the last ones
     const looks = [this.context.globalState.get(LOOKS_KEY)].flat().filter((x) => typeof x === 'string');
@@ -1146,7 +1158,7 @@ class ChatViewProvider {
     const mode = this.currentMode();
     const ask = mode.base === 'ask';
     const target = mode.team ? await this.teamTarget(this.reviewing ? 'reviewer' : 'builder') : {};
-    const usedModel = target.model || c.chatModel;
+    let usedModel = target.model || c.chatModel;
     // Ask mode never writes files, so its "run" does nothing.
     const run = ask ? { root: null, update() {}, finish: async () => [] } : new agent.AgentRun({
       getRoot: async () => this.ensureRoot(this.lastUserText()),
@@ -1201,6 +1213,7 @@ class ChatViewProvider {
         signal: ctl.signal,
         onRequest: (e) => { requestId = e.id; },
         onFinish: (r) => { finish = r; },
+        onModel: (id) => { usedModel = id; this.post({ type: 'answering', model: id, who: target.who ? `${target.who} · ${id}` : '' }); },
       })) {
         reply += d;
         // a small model can get stuck writing the same thing forever: stop it there

@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const path = require('path');
 const providers = require('./providers');
+const openrouter = require('./openrouter');
 
 const SKIP_SCHEMES = new Set(['output', 'glazecode-proposal', 'vscode-scm', 'debug']);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,6 +24,8 @@ class AutocompleteProvider {
     if (!c.baseUrl || !model) return;
     // On a ChatGPT or Copilot plan every request counts against the plan; suggestions while typing would use it up fast.
     if (c.apiType === 'chatgpt' || c.apiType === 'copilot') return;
+    // The same for OpenRouter's free models: there are only so many requests a day.
+    if (openrouter.isAuto(c.baseUrl, c.chatModel)) return;
 
     await sleep(cfg.get('autocomplete.debounceMs', 350));
     if (token.isCancellationRequested) return;

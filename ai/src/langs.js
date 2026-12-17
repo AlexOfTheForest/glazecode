@@ -353,7 +353,7 @@ function fromText(text) {
 }
 
 // work that is a program, not a page: without a named language it goes to Python (or Node when Python is missing)
-const PROGRAM = /\b(?:script|skript|cli|command[- ]line|terminal app|console app|bot|scraper|crawler|automat\w*|rename (?:my |the )?files|batch|csv|excel|spreadsheet|pdf|backend|rest api|api server|web server|server for|discord|telegram|cron|parser|desktop app|desktop application)\b/i;
+const PROGRAM = /\b(?:script|skript|cli|command[- ]line|terminal app|console app|bot|scraper|crawler|automat\w*|rename (?:my |the )?files|batch|csv|excel|spreadsheet|pdf|backend|rest api|api server|web server|server for|discord|telegram|cron|parser|software|desktop|pen[- ]?test\w*)\b/i;
 const program = (text) => PROGRAM.test(String(text || ''));
 
 /** The language a project's files are in, or null for a website or an empty folder. */

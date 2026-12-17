@@ -278,7 +278,9 @@ function briefPrompt(rnd = Math.random, lang = '') {
   const palettes = pick(PALETTES, 3, rnd);
   const fonts = pick(FONT_PAIRS, 3, rnd);
   const prompt = `You are the designer. Write a short design brief for the website the user asks for. A coding agent builds it afterwards, step by step.
-Reply with exactly these lines and nothing else:
+First check that the user really wants a website or web page. If what they want is something else, such as a desktop program, a command-line tool, a script, or software that only works with websites (a scanner, a scraper, a checker), reply with only: NOT A WEBSITE
+A business or a shop without more detail ("a dog shop") is a website.
+Otherwise reply with exactly these lines and nothing else:
 Name: the business's name as the user gave it, or a short fitting one (1 to 4 words)
 Business: what it is, where, and who it is for (one line)
 Mood: two or three words
@@ -294,6 +296,9 @@ Font pairs that would work: ${fonts.map((f) => f.join(' + ')).join('; ')}. Never
 No neon colours and no purple-to-blue gradients. The headline says what this business does for people, in plain words; not a greeting and not a slogan.`;
   return { prompt, palettes, fonts };
 }
+
+/** The model read the request and says it isn't a website. A reply that has a brief in it counts as a brief. */
+const refused = (text) => /^[\s"'*\x60]*not a website\b/i.test(String(text || '')) && !/^\W*(colours|headline|sections)\W*:/im.test(text);
 
 const hexes = (s) => (String(s).match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []);
 const line = (text, key) => { const m = String(text).match(new RegExp(`^\\s*[-*]*\\s*\\**${key}\\**\\s*:\\s*(.+)$`, 'im')); return m ? m[1].replace(/\*\*/g, '').trim() : ''; };
@@ -1218,4 +1223,4 @@ function stepFiles(list, i, vite = true) {
   return ['src/theme.css', 'src/App.jsx', ...(i > 0 ? [part(list[i - 1].kind)] : []), ...own];
 }
 
-module.exports = { keepParts, KIT, kitHelp, kitImports, useHistory, historyOf, SIGNATURES, signatureFor, markHeadline, buttonsOnPrimary, credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };
+module.exports = { refused, keepParts, KIT, kitHelp, kitImports, useHistory, historyOf, SIGNATURES, signatureFor, markHeadline, buttonsOnPrimary, credit, onRepair, tones, lintHeadings, closeOf, headlinePrompt, pickHeadline, LANG_CODE, lint, language, readable, contrast, briefPrompt, parseBrief, steps, stepPrompt, scaffold, stepFiles, repairJsx, themeCss, onColour, ICONS, LUCIDE, TAILWIND, briefText, PALETTES, FONT_PAIRS, MOODS, SECTIONS, BANNED_FONTS };

@@ -566,7 +566,7 @@
       let host = g.baseUrl;
       try { host = new URL(g.baseUrl).host; } catch { /* keep */ }
       html += `<div class="mh"><i class="sw" data-c="${esc(g.color || '')}"></i>${esc(g.name)}<span>${esc(host)}</span></div>`;
-      html += g.models.map((id) => item(`data-model="${esc(id)}" data-server="${esc(g.baseUrl)}"`, '', id, '', g.current === id)).join('') || '<div class="wait">no models found</div>';
+      html += g.models.map((id) => item(`data-model="${esc(id)}" data-server="${esc(g.baseUrl)}"`, '', id, id === 'best-free-auto' ? 'Always the best free model, switches by itself' : '', g.current === id)).join('') || '<div class="wait">no models found</div>';
     }
     if (checking) html += '<div class="wait"><span class="spin"></span>asking your servers which models they have…</div>';
     html += '<div class="sep"></div>' + item('data-act="connectMore"', ICON.plus, 'Connect another model…', 'On this PC, or a cloud subscription');
@@ -683,7 +683,7 @@
           const s = Math.round((Date.now() - cur.t0) / 1000);
           const text = cur.raw.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, '');
           const meta = $('.meta', cur.el);
-          if (!cur.raw) meta.textContent = `waiting for ${modelName || 'the model'}… ${s}s${s > 30 ? ' (slow server: still working)' : ''}`;
+          if (!cur.raw) meta.textContent = `waiting for ${cur.model || modelName || 'the model'}… ${s}s${s > 30 ? ' (slow server: still working)' : ''}`;
           else if (!text) meta.textContent = `thinking… ${s}s`;
           else {
             const ws = (Date.now() - (cur.tFirst || cur.t0)) / 1000;
@@ -694,6 +694,7 @@
         tick();
         break;
       }
+      case 'answering': if (current) { current.model = m.model; $('.who', current.el).textContent = m.who || m.model; } break; // which free model answers
       case 'delta': if (current) { if (!current.tFirst && !/^\s*<think>/.test(current.raw + m.text)) current.tFirst = Date.now(); current.raw += m.text; scheduleRender(); } break;
       case 'done':
         if (current) clearInterval(current.timer);
