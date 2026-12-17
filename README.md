@@ -156,7 +156,7 @@ VSCodium release (MIT, telemetry-free build of Code - OSS)
   = dist/Glazecode-Setup-x64-<ver>.exe  and  …-portable.zip
 ```
 
-The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 6,000 lines. The one exception is opt-in: GitHub's Copilot SDK, downloaded on first use for people who pick Copilot (`ai/src/copilot.js`). You can read all of it in a weekend:
+The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fetch`), about 10,000 lines. The one exception is opt-in: GitHub's Copilot SDK, downloaded on first use for people who pick Copilot (`ai/src/copilot.js`). You can read all of it in a weekend:
 
 | File | What it does |
 |---|---|
@@ -208,7 +208,7 @@ To preview the chat and home UIs in a browser while designing, run `node dev/ser
 
 Each of these has an [open issue](../../issues). Comment on one if you'd like to pick it up.
 
-- [ ] Codebase indexing with a local embedding model
+- [x] Codebase indexing with a local embedding model
 - [ ] Glazecode Light theme
 - [x] macOS and Linux builds
 - [ ] Build from Code - OSS source for deeper UI changes
