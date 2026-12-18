@@ -167,6 +167,12 @@ const RISKY = [
   /\bchmod\s+(-R\s+)?777\s+\//,
   /\breg\s+(add|delete)\b/i,
   /\bnpm\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/i,
+  // these change the whole PC, not just the project: a small model that mixes up its tools installs the wrong thing for good
+  /\b(npm|pnpm|bun)\b(?!\s+(ls|list|root|prefix|bin|outdated|view)\b)[^|;&]*\s(-g|--global|--location[=\s]global)(\s|$)/i,
+  /\byarn\s+global\s+(add|remove|upgrade)\b/i,
+  /\b(npm|yarn|pnpm)\s+(cache\s+clean|store\s+prune|config\s+(set|delete))\b/i,
+  /\b(choco|winget|scoop|brew|apt|apt-get|dnf|pacman)\s+(-\S+\s+)*(install|uninstall|remove|upgrade|-S\w*|-R\w*)(\s|$)/i,
+  /\bgit\s+config\b[^|;&]*\s--(global|system)\b|\bsetx\s/i,
 ];
 const risky = (cmd) => RISKY.some((re) => re.test(cmd));
 
