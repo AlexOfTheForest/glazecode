@@ -56,6 +56,11 @@
     <keyword>llm</keyword>
   </keywords>
   <releases>
+    <release version="0.7.0" date="2026-12-18">
+      <description>
+        <p>A smarter Agent: small edits, it tries what it built, remembers your project, and restore points that survive a restart.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-17">
       <description>
         <p>Free AI through OpenRouter that switches by itself, and one-click updates on macOS and Linux.</p>
