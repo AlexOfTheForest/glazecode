@@ -33,6 +33,9 @@ function hint(err) {
       : `"${m[1]}" is imported with braces, but the file does not export it by that name. Match the import to the export (export default needs an import without braces).`;
   }
   if (/Element type is invalid/.test(e)) return 'A component is imported the wrong way: a default export imported with braces, or the other way round. Check every import line against the export of that file.';
+  if (/"undefined" is not valid JSON|<anonymous_script>:1\s+undefined/.test(e)) return 'JSON.parse got undefined: the text to read was never there. In a plain node:http server, read the body first with req.on(\'data\') and req.on(\'end\'), and parse it in the end handler.';
+  if ((m = e.match(/Identifier '([\w$]+)' has already been declared/))) return `${m[1]} is declared twice in the same place. Keep only one of them. Inside a switch all cases share one place: there, put the lines of each case in { } braces.`;
+  if ((m = e.match(/Cannot access '([\w$]+)' before initialization/))) return `${m[1]} is used before its own line has run. Often a variable hides a function with the same name, as in const ${m[1]} = ${m[1]}(…): give the variable another name, for example const result = ${m[1]}(…).`;
   if ((m = e.match(/\b(\w+) is not defined\b/))) {
     const name = m[1];
     if (/^use[A-Z]/.test(name)) return `${name} is used but not imported. Add it to the import from 'react', for example: import { ${name} } from 'react'.`;
@@ -60,6 +63,30 @@ function filesIn(errs) {
   return [...out];
 }
 
+/** The line of the outermost bracket that is never closed, or 0. Strings, comments and templates are skipped. */
+function unclosed(text) {
+  const open = [];
+  let line = 1;
+  const t = String(text || '');
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '\n') { line++; continue; }
+    if (c === '/' && t[i + 1] === '/') { while (i + 1 < t.length && t[i + 1] !== '\n') i++; continue; }
+    if (c === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); if (e < 0) return line; line += t.slice(i, e).split('\n').length - 1; i = e + 1; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      const from = line;
+      let k = i + 1;
+      for (; k < t.length && t[k] !== c; k++) { if (t[k] === '\\') k++; else if (t[k] === '\n') { if (c !== '`') break; line++; } }
+      if (k >= t.length) return c === '`' ? from : 0;
+      i = t[k] === '\n' ? k - 1 : k;
+      continue;
+    }
+    if ('({['.includes(c)) open.push({ c, line });
+    else if (')}]'.includes(c)) { if (!open.length || open[open.length - 1].c !== '({['[')}]'.indexOf(c)]) return 0; open.pop(); }
+  }
+  return open.length ? open[0].line : 0;
+}
+
 /** "src/App.jsx:12:5 …" → the lines around line 12 of that file, numbered. */
 function snippet(err, root, around = 3) {
   const m = String(err || '').match(new RegExp(`((?:[\\w.@-]+\\/)*[\\w.@-]+\\.(?:${EXT})):(\\d+)(?::\\d+)?`));
@@ -68,8 +95,14 @@ function snippet(err, root, around = 3) {
   if (!full.startsWith(path.resolve(root))) return '';
   let lines;
   try { lines = fs.readFileSync(full, 'utf8').split(/\r?\n/); } catch { return ''; }
-  const at = Number(m[2]);
+  let at = Number(m[2]);
   if (!at || at > lines.length) return '';
+  // "unexpected end" names the last line; what helps is where the missing bracket was opened
+  const start = /Unexpected end of (?:input|file)|missing \)|expected declaration|reached end of file/i.test(err) && /\.(?:[cm]?[jt]sx?|java|cs|c|cpp|h|go|rs|php|dart|kt|swift)$/i.test(m[1]) ? unclosed(lines.join('\n')) : 0;
+  if (start) {
+    const last = Math.min(lines.length, start + 25);
+    return `${m[1]}: the bracket opened in line ${start} is never closed. Close it where that part ends:\n${lines.slice(start - 1, last).map((l, i) => `${i ? ' ' : '>'} ${String(start + i).padStart(3)} | ${l}`).join('\n')}`;
+  }
   const from = Math.max(1, at - around);
   const to = Math.min(lines.length, at + around);
   const out = [];
@@ -121,4 +154,4 @@ function kind(err) {
   return k ? k[0] : 'other';
 }
 
-module.exports = { hint, snippet, explain, kind, filesIn };
+module.exports = { unclosed, hint, snippet, explain, kind, filesIn };

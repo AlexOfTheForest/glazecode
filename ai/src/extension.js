@@ -67,6 +67,9 @@ function activate(context) {
   reg('glazecode.compactChat', () => chat.compact(''));
   reg('glazecode.runProgram', () => chat.runProgram(null));
   reg('glazecode.editRules', () => chat.editRules());
+  reg('glazecode.restorePoint', () => chat.showRestore());
+  reg('glazecode.projectMemory', () => chat.showMemory());
+  reg('glazecode.deepThinking', () => chat.toggleDeep());
   reg('glazecode.indexProject', () => chat.indexProject());
   reg('glazecode.newExtension', () => extensions.newExtension());
   reg('glazecode.installMyExtension', () => extensions.installOwn());

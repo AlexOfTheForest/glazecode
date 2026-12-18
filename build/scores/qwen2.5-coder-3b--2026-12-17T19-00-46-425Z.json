@@ -1,0 +1,111 @@
+{
+  "version": "0.6.0",
+  "model": "qwen2.5-coder-3b",
+  "when": "2026-12-17T19:00:46.425Z",
+  "total": 0.24444444444444446,
+  "results": [
+    {
+      "id": "todo",
+      "score": 0,
+      "answers": 10,
+      "seconds": 502,
+      "failed": [
+        "adds without an error",
+        "lists both",
+        "checks one off",
+        "a wrong number is no crash"
+      ],
+      "log": "> make a todo list for the command line in node, no packages. start file is index.js. \"node index.js add buy milk\" adds one, \"node index.js list\" shows them with numbers, \"node index.js done 1\" checks the first one off. it should remember them\nwrote Node.js +10 -0\nnote: Remembered for this project: The application stores tasks in memory and does not persist them between sessions. · You can add, list, and mark tasks as completed using the provided commands. · The application does not require any external packages. (type /memory to see or change it)\ncheck: checking for errors…\ncheck: found 1 error, repairing…\n> auto-repair 1/3 · 1 error\ncheck: checking for errors…\ncheck: found 1 error, repairing…\n> auto-repair 2/3 · 1 error\ncheck: checking for errors…\ncheck: found 1 error, repairing…\n> auto-repair 3/3 · 1 error\ncheck: checking for errors…\ncheck: still 1 error after 3 repair attempts\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nrunning a command…\nran cd gc-score-todo-7EfCZt (exit code 1)\nrunning a command…\nran node index.js (exit code 1)\n> ran 2 of 2 commands\nfinished: ok, no plan, not proven by a test, 10 answers\n(node:14624) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "game",
+      "score": 0.8,
+      "answers": 4,
+      "seconds": 138,
+      "failed": [
+        "never loses"
+      ],
+      "log": "> i want a tic tac toe game in node (commonjs, no packages). file game.js exports winner(board) and bestMove(board, player). board is an array of 9 with \"X\", \"O\" or null. winner gives \"X\", \"O\", \"draw\" or null when still playing. bestMove gives the index of the best field and must never lose. and index.js to play it in the terminal\nunderstood: Tic Tac Toe game in Node.js using CommonJS. / The game board is represented as an array of 9 elements, each being \"X\", \"O\", or null. / The `winner` function determines the game state: \"X\", \"O\", \"draw\", or null. / The `bestMove` function finds the best move for the current player, ensuring no loss. / The `index.js` file plays the game in the terminal.\nplan: 1. Create game.js with the winner and bestMove functions. / 2. Create index.js to play the game in the terminal.\n> Step 1/2 · Create game.js with the winner and bestMove functions.\nwrote game.js +57 -0\nwrote index.js +1 -0\n> 1 change did not fit game.js, trying again\n> 1 change did not fit game.js, trying again\nERROR: The AI could not make every change: game.js: The SEARCH part is empty, so it is not clear where the change goes.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, plan paused, nothing left to prove, 4 answers\n(node:22716) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "bug",
+      "score": 1,
+      "answers": 2,
+      "seconds": 51,
+      "failed": [],
+      "log": "> the discount is wrong!! two apples with code TEN should cost 90 but i get something else\nwrote src/discount.js +1 -1\nnote: Remembered for this project: Discount calculation is incorrect. It should apply the discount percentage to the total sum. (type /memory to see or change it)\ncheck: checking for errors…\ncheck: checked: no errors found\nrunning a command…\nran npm test (ok)\n> ran npm test (ok)\nfinished: ok, no plan, nothing left to prove, 2 answers\n(node:10092) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "feature",
+      "score": 0,
+      "answers": 5,
+      "seconds": 154,
+      "failed": [
+        "delivery costs",
+        "the total includes it",
+        "has tests for it, and they pass"
+      ],
+      "log": "> add delivery: src/delivery.js exports delivery(sum) which is 490 cents, but free from 5000 cents on. total() should include it when the third argument is { delivery: true }, counted after the discount. add tests for it\nasks: Who will use it? -> Who will use it? only me\n> Who will use it? only me\nplan: 1. Who will use it? only me / 2. Create a new file src/delivery.js / 3. Add the delivery function to src/delivery.js / 4. Implement the delivery function to return 490 cents / 5. Add a check in src/cart.js to include delivery if the third argument is { delivery: true } / 6. Update the total function in src/cart.js to include the delivery cost / 7. Add a test for the delivery function in test.js / 8. Add a test for the total function with { delivery: true } in test.js\n> Step 1/8 · Who will use it? only me\nwrote package.json +2 -1\nwrote src/cart.js +3 -2\nwrote test.js +2 -0\n> 1 change did not fit src/delivery.js, trying again\n> 1 change did not fit src/delivery.js, trying again\nERROR: The AI could not make every change: src/delivery.js: There is no such file in the project. Check the path, or write the whole file if it is new.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, plan paused, nothing left to prove, 5 answers\n(node:7188) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "rename",
+      "score": 0,
+      "answers": 3,
+      "seconds": 94,
+      "failed": [
+        "the new names are there",
+        "the old ones are gone",
+        "the cart still works",
+        "the tests still pass"
+      ],
+      "log": "> rename the function price to priceOf everywhere, also the file prices.js to catalog.js. everything has to work like before\nwrote src/cart.js +1 -1\nwrote test.js +1 -1\n> 3 changes did not fit src/discount.js, src/catalog.js, package.json, trying again\n> 3 changes did not fit src/discount.js, src/catalog.js, package.json, trying again\nERROR: The AI could not make every change: src/discount.js: These lines are not in the file.\nsrc/catalog.js: The edit block has no complete change in it. Each one needs the three lines <<<<<<< SEARCH, ======= and >>>>>>> REPLACE.\npackage.json: These lines are not in the file.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, no plan, nothing left to prove, 3 answers\n(node:22704) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "page",
+      "score": 0,
+      "answers": 6,
+      "seconds": 443,
+      "failed": [
+        "has plus and minus",
+        "counts",
+        "does not forget",
+        "fits a phone"
+      ],
+      "log": "> pls make me litle page where i can cout my push ups, plus minus button and shoud not forget when i close it. just one index.html no react\nunderstood: A simple web page to track push-ups. / It allows counting push-ups with plus and minus buttons. / It remembers the count when the page is closed.\nplan: 1. Create a new directory for the project. / 2. Initialize a Node.js project with npm. / 3. Create a package.json file with \"type\": \"module\". / 4. Add a \"start\" script to run a simple server. / 5. Create an index.html file with a basic structure. / 6. Add a script.js file for interactivity. / 7. Implement the push-up counting logic in script.js. / 8. Add a style.css file for styling.\n> Step 1/8 · Create a new directory for the project.\n> Step 2/8 · Initialize a Node.js project with npm.\n> 4 changes did not fit package.json, index.html, script.js, style.css, trying again\n> 4 changes did not fit package.json, index.html, script.js, style.css, trying again\nERROR: The AI could not make every change: package.json: There is no such file in the project. Check the path, or write the whole file if it is new.\nindex.html: There is no such file in the project. Check the path, or write the whole file if it is new.\nscript.js: There is no such file in the project. Check the path, or write the whole file if it is new.\nstyle.css: There is no such file in the project. Check the path, or write the whole file if it is new.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, plan paused, nothing left to prove, 6 answers\n(node:23228) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "docs",
+      "score": 0,
+      "answers": 3,
+      "seconds": 83,
+      "failed": [
+        "runs",
+        "shows the table",
+        "uses the package as it is"
+      ],
+      "log": "> make report.js that prints sales.json as a table with the columns name and count, using the tinytable package that is installed\nnote: Remembered for this project: Use the tinytable package to create a table from the sales data. · The table should have columns 'name' and 'count'. · The table should be printed to the console. (type /memory to see or change it)\n> 1 change did not fit src/report.js, trying again\n> 1 change did not fit src/report.js, trying again\nERROR: The AI could not make every change: src/report.js: There is no such file in the project. Check the path, or write the whole file if it is new.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, no plan, nothing left to prove, 3 answers\n(node:608) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "api",
+      "score": 0.4,
+      "answers": 1,
+      "seconds": 54,
+      "failed": [
+        "adds and lists",
+        "removes",
+        "says what is wrong"
+      ],
+      "log": "> a notes api in plain node without packages: server.js listens on 127.0.0.1 and the port from process.env.PORT (or 3000). GET /notes gives a json list, POST /notes with {\"text\":\"...\"} adds one and answers 201 with the note and its id, DELETE /notes/<id> removes it and answers 204. empty text is 400, unknown things 404. keep the notes in memory\nwrote server.js +52 -0\nnote: Remembered for this project: Server listens on 127.0.0.1 and port from process.env.PORT or 3000. · Notes are stored in memory. · GET /notes returns a JSON list of notes. · POST /notes adds a note with a 201 status and returns the note and its id. · DELETE /notes/<id> removes a note with a 204 status. (type /memory to see or change it)\ncheck: checking for errors…\ncheck: checked: no errors found\nfinished: ok, no plan, nothing left to prove, 1 answers\n(node:13280) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    },
+    {
+      "id": "itself",
+      "score": 0,
+      "answers": 4,
+      "seconds": 649,
+      "failed": [
+        "days are days"
+      ],
+      "log": "> in the chat history a chat from 3 days ago says \"72 h ago\". it should say 3 days, like it does for very old ones\n> looked at ai/src/stats.js 151-128\n> 1 change did not fit ai/src/stats.js, trying again\n> 1 change did not fit ai/src/stats.js, trying again\nERROR: The AI could not make every change: ai/src/stats.js: The edit block has no complete change in it. Each one needs the three lines <<<<<<< SEARCH, ======= and >>>>>>> REPLACE.\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.\nfinished: cut, no plan, nothing left to prove, 4 answers\n(node:20248) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.\n(Use `node --trace-deprecation ...` to show where the warning was created)\n"
+    }
+  ]
+}

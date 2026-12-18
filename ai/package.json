@@ -215,6 +215,21 @@
         "category": "Glazecode"
       },
       {
+        "command": "glazecode.restorePoint",
+        "title": "Go Back to Before a Request (restore points)",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.projectMemory",
+        "title": "See What the AI Remembers About This Project",
+        "category": "Glazecode"
+      },
+      {
+        "command": "glazecode.deepThinking",
+        "title": "Turn Deep Thinking On or Off",
+        "category": "Glazecode"
+      },
+      {
         "command": "glazecode.editRules",
         "title": "Edit Project Rules for the AI",
         "category": "Glazecode"
@@ -424,7 +439,37 @@
         "glazecode.maxContextChars": {
           "type": "number",
           "default": 24000,
-          "description": "Maximum characters of file content attached to a chat message (protects small local models)."
+          "description": "Maximum characters of file content attached to a chat message, for models that don't say how much they can read (see Fit Context)."
+        },
+        "glazecode.fitContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "When the model's server says how much text it can read at once, send as much of the project as fits instead of the fixed number in Max Context Chars."
+        },
+        "glazecode.deepThinking": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let the AI think longer before it answers. Better for hard problems, slower for small ones. /think in the chat turns it on and off."
+        },
+        "glazecode.memory.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let the AI note lasting facts about a project in .glazecode/memory.md and read them in later chats. The chat shows everything it adds, and /memory opens the file."
+        },
+        "glazecode.docs.online": {
+          "type": "boolean",
+          "default": false,
+          "description": "When the AI needs the documentation of a package that isn't installed in the project, get it from npm or PyPI. Off: only the documentation already on this PC is used. Only the package's name is sent."
+        },
+        "glazecode.agent.askFirst": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let the AI ask up to 3 short questions before it starts, when a wrong guess would waste the work. Off: it always decides by itself."
+        },
+        "glazecode.agent.look": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a page is finished, open it in the browser already on this PC (Edge, Chrome, Brave or Chromium, without a window), show how it looks on a computer and a phone, and repair errors it shows there. A model that can see pictures gets them to check its own work."
         },
         "glazecode.systemPrompt": {
           "type": "string",

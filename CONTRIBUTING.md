@@ -12,7 +12,7 @@ You need Windows and [Node.js 20+](https://nodejs.org). There are no npm depende
 ```powershell
 git clone https://github.com/AlexOfTheForest/glazecode
 cd glazecode
-npm run check        # runs the self-test, takes about a second
+npm run check        # runs the self-test, takes about a minute
 node dev/serve.js    # opens the chat, home and settings screens in your browser, with sample data
 ```
 

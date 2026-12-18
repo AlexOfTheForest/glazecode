@@ -76,7 +76,7 @@ async function propose(doc, range, instruction, { wholeFile = false } = {}) {
   const before = text.slice(0, start);
   const region = text.slice(start, end);
   const after = text.slice(end);
-  const maxCtx = vscode.workspace.getConfiguration('glazecode').get('maxContextChars', 24000);
+  const maxCtx = require('./modelinfo').room();
 
   const user = wholeFile
     ? `File: ${relPath(doc)} (${doc.languageId})\n\n${text}\n\nChange to apply:\n${instruction}`

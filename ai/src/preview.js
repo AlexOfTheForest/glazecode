@@ -84,7 +84,8 @@ async function handle(req, res) {
   const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' };
   if (ext === '.html' || ext === '.htm') {
     res.writeHead(200, headers);
-    res.end(inject(fs.readFileSync(full, 'utf8'), true));
+    // the hidden browser that takes pictures (eyes.js) waits until nothing loads anymore, so it gets no live reload
+    res.end(inject(fs.readFileSync(full, 'utf8'), !url.searchParams.has('glazecode-look')));
     return;
   }
   res.writeHead(200, headers);
@@ -146,6 +147,21 @@ function refresh() {
 }
 
 const shownUrl = () => `http://127.0.0.1:${port}/${devUrl ? '' : page.split('/').map(encodeURIComponent).join('/')}`;
+
+/**
+ * The address of a project's page for a look without the panel (eyes.js), or ''. While the panel shows another project
+ * nothing is touched.
+ */
+async function address(projectRoot) {
+  const look = () => (devUrl ? shownUrl() : `${shownUrl()}?glazecode-look`);
+  if (root === projectRoot && port && (panel || devUrl)) return look();
+  if (panel || !fs.existsSync(path.join(projectRoot, 'index.html'))) return '';
+  devUrl = null;
+  root = projectRoot;
+  page = 'index.html';
+  await start();
+  return look();
+}
 
 async function panelHtml() {
   const ext = await vscode.env.asExternalUri(vscode.Uri.parse(shownUrl()));
@@ -247,7 +263,7 @@ function register(context) {
 }
 
 module.exports = {
-  register, show, showUrl, reload, refresh, clearErrors, takeErrors, waitLoaded,
+  address, lastLoad: () => lastLoad, register, show, showUrl, reload, refresh, clearErrors, takeErrors, waitLoaded,
   isDev: () => !!devUrl, isShowing: () => !!panel, servedRoot: () => root,
   _handle: handle, _upgrade: upgrade, _setRoot: (r) => { root = r; }, _setDev: (u) => { devUrl = u; }, _inject: inject,
 };

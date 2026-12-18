@@ -9,6 +9,15 @@ const inlineEdit = require('./inlineEdit');
 const files = require('./files');
 const preview = require('./preview');
 const agent = require('./agent');
+const edits = require('./edits');
+const proof = require('./proof');
+const modelinfo = require('./modelinfo');
+const memory = require('./memory');
+const docs = require('./docs');
+const calls = require('./calls');
+const rename = require('./rename');
+const restore = require('./restore');
+const eyes = require('./eyes');
 const connections = require('./connections');
 const updater = require('./updater');
 const welcome = require('./welcome');
@@ -26,7 +35,12 @@ const runner = require('./runner');
 const commands = require('./commands');
 const semantic = require('./semantic');
 
-const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a file, write that WHOLE file again in a new code block with its path (the cut-off version is incomplete). Do not repeat files that were already complete and do not repeat your intro sentence.';
+const CONTINUE_PROMPT = 'Your previous answer was cut off. Continue exactly where you stopped. If you were in the middle of a short file, write that whole file again in a new code block with its path; if you were in the middle of an edit block, write the changes that were not finished again. Do not repeat files that were already complete and do not repeat your intro sentence.';
+/** The same, when a long file was cut off: its start is saved, so only the rest is missing. */
+const continuePrompt = (cut) => (cut
+  ? `Your previous answer was cut off in the middle of ${cut.rel}. Its first ${cut.lines} lines are saved. Do not write them again. The last saved lines are:\n\n${cut.tail}\n\nWrite ONLY what comes after them, in a code block that starts with \`\`\`append ${cut.rel} and begins with the very next line. Then go on with the rest of the task. No intro sentence.`
+  : CONTINUE_PROMPT);
+const MAX_EDIT_TRIES = 2; // how often changes that didn't fit are sent back
 const SAVE_KEY = 'glazecode.chat';
 const MODE_KEY = 'glazecode.chatMode';
 const RECENT_KEY = 'glazecode.recentProjects';
@@ -42,6 +56,13 @@ const REVIEW_PROMPT = (goal) => [
   'If everything is fine, say so in one sentence and write no files.',
   'Otherwise fix the problems: output only the files you change, each one complete, then list what you fixed in at most 5 short lines.',
 ].join(' ');
+const LOOK_PROMPT = (goal) => [
+  `Glazecode opened the page in a real browser and took these pictures: first as on a computer, then as on a phone. The request was: "${goal}".`,
+  'Look at them like a picky user. Is something empty, cut off, overlapping, unreadable, broken, or missing from the request?',
+  'If it is fine, say so in one short sentence and write no files. Do not change things that are only a matter of taste.',
+  'Otherwise fix only what is really wrong, as edit blocks, and say in one sentence what it was.',
+].join(' ');
+const PICTURE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const COMPACT_PROMPT = [
   'You compress a conversation between a user and a coding assistant so it can continue with less context.',
   'Write a summary of at most 400 words, in the language the user writes in, with these parts:',
@@ -90,6 +111,12 @@ class ChatViewProvider {
     this.repairAttempt = 0;
     this.netRetries = 0;
     this.verifyToken = 0;
+    this.editTries = 0;
+    this.cutFile = null;
+    this.unproven = false; // files changed since the project's own tests last ran
+    this.touched = new Set(); // the files this request changed
+    this.checking = 0;
+    this.settleMs = 1500; // how long the editor gets to find errors in a file that was just written
     this.turn = 0;
     this.pendingCommands = null;
     this.cmdSeq = 0;
@@ -98,6 +125,18 @@ class ChatViewProvider {
     this.lastOutcome = null; // how the last answer ended: ok | cut | stopped | failed
     this.goodFiles = null; // { root, files: Map rel -> text }: the project the last time it ran without errors
     this.redoStep = false; // the plan step was rolled back and is written again
+    this.point = null; // the restore point of this request (restore.js)
+    this.looks = 0; // how often this request's page was looked at
+    this.unseen = false; // the page changed since the last look
+    this.examplesRun = 0; // how often the examples in the request were tried
+    this.examplesJudged = false; // the AI has compared what they printed with the request
+    this.wanted = []; // files the request names that were not there when it came
+    this.nudges = 0; // how often the model was told that one of them is still missing
+    this.lastCommands = ''; // the last round of commands and what came out, to notice when the model goes round in circles
+    this.newest = 0; // the last answer; after a repair the page is shown under that one, not under the one it repaired
+    this.judged = false; // the model has seen pictures of its page
+    this.pendingAsk = null; // questions the AI asked before it starts: { goal, questions }
+    if (context.globalStorageUri && context.globalStorageUri.fsPath) restore.init(context.globalStorageUri.fsPath);
     this.mode = String(context.globalState.get(MODE_KEY) || 'agent'); // agent | ask | custom:<name>
     this.projectRoot = null; // where chat-created files go when no folder is open
     // Restore the last chat so a closed window or crash doesn't lose it.
@@ -173,6 +212,8 @@ class ChatViewProvider {
     this.save(); // the old chat stays in the history
     this.chatId = chats.newId();
     this.plan = null;
+    this.pendingAsk = null;
+    this.toldLong = false;
     this.messages = [];
     this.attachments = [];
     this.save();
@@ -245,7 +286,7 @@ class ChatViewProvider {
   }
 
   pushHistory() {
-    this.post({ type: 'history', items: this.messages.map((x) => ({ role: x.role, text: x.display ?? x.content, contextLabels: x.contextLabels, kind: x.kind, interrupted: x.interrupted, errors: x.errors, compacted: x.compacted })) });
+    this.post({ type: 'history', items: this.messages.map((x) => ({ role: x.role, text: x.display ?? x.content, contextLabels: x.contextLabels, kind: x.kind, interrupted: x.interrupted, errors: x.errors, compacted: x.compacted, images: x.images, pictures: x.pictures })) });
     if (this.plan) this.postPlan();
   }
 
@@ -298,6 +339,7 @@ class ChatViewProvider {
     if (this.busy) this.busy.abort();
     this.save();
     this.chatId = c.id;
+    this.pendingAsk = null;
     this.messages = c.messages.slice();
     this.attachments = [];
     this.runs.clear();
@@ -313,7 +355,7 @@ class ChatViewProvider {
     const c = providers.config();
     let host = c.baseUrl;
     try { host = new URL(c.baseUrl).host; } catch { /* keep raw */ }
-    this.post({ type: 'model', model: c.chatModel, host });
+    this.post({ type: 'model', model: c.chatModel, host, deep: this.deep() });
   }
 
   // ---------- models and modes ----------
@@ -406,6 +448,9 @@ class ChatViewProvider {
   /** What the model sees: compacted messages are replaced by their summary. */
   apiMessages() {
     let live = this.messages.filter((x) => !x.compacted);
+    // a failed check is looked at with fresh eyes: with its own wrong answer in front of it, a model writes the same again
+    const last = live[live.length - 1];
+    if (last && last.alone && last.role === 'user') return [{ role: 'user', content: last.content }];
     // In a running plan the model sees the plan and the current step, not the earlier steps' answers: the plan
     // marks them done and their files are on disk. Small models otherwise copy the shape of old answers.
     const current = live.map((x) => x.kind).lastIndexOf('step');
@@ -414,13 +459,143 @@ class ChatViewProvider {
     // The newest answer stays whole (a cut-off file has to be continued); older ones drop the files they wrote.
     const newest = live.map((x) => x.role).lastIndexOf('assistant');
     const newestUser = live.map((x) => x.role).lastIndexOf('user');
+    // what was looked up stays whole as far as it fits, newest first: the model can read the rest again
+    let room = modelinfo.room();
+    const dropped = new Set();
+    for (let i = live.length - 1; i >= 0; i--) {
+      if (live[i].kind !== 'lookup') continue;
+      room -= live[i].content.length;
+      if (room < 0 && i !== newestUser) dropped.add(i);
+    }
     const slim = !!this.root() && this.currentMode().base !== 'ask';
-    return live.map(({ role, content, kind, display }, i) => {
+    // pictures are big: only the newest two messages that have some still show them
+    const seen = new Set(live.map((x, i) => (x.images && x.images.length ? i : -1)).filter((i) => i >= 0).slice(-2));
+    const out = live.map(({ role, content, kind, display, images }, i) => {
+      if (seen.has(i)) return { role, content, images };
       // an earlier step's long instruction becomes its title: the current step repeats the plan anyway
       if (role === 'user' && kind === 'step' && i !== newestUser && display) return { role, content: display };
+      if (dropped.has(i)) return { role, content: `You ${display}. That text is left out now to save room; READ it again if you need it.` };
       return { role, content: slim && role === 'assistant' && i !== newest ? files.withoutWrittenFiles(content) : content };
     });
+    return this.fitting(live, out);
   }
+
+  /** The first answer to a request hears how the program in it is called (see proof.callNote). The chat itself stays as it was typed. */
+  withCallNote(list, asked) {
+    const last = list[list.length - 1];
+    const first = this.currentMode().base === 'agent' && asked && asked.role === 'user' && (!asked.kind || asked.other) && last && last.role === 'user';
+    // and what its everyday words mean in code (see plan.meant)
+    const words = first ? planner.meant(this.lastUserText()) : [];
+    const note = first ? `${proof.callNote(this.lastUserText())}${words.length ? `\n\nWhat this means:\n${words.map((w) => `- ${w}`).join('\n')}` : ''}` : '';
+    return note ? [...list.slice(0, -1), { ...last, content: last.content + note }] : list;
+  }
+
+  /** A chat longer than the model can read loses its oldest messages (not a summary of them, and nothing since the last request). */
+  fitting(live, out) {
+    let room = Math.max(8000, modelinfo.room() * 0.6);
+    const asked = live.map((x) => x.role === 'user' && !x.kind).lastIndexOf(true);
+    let from = out.length;
+    while (from > 0) {
+      room -= out[from - 1].content.length;
+      if (room < 0 && from - 1 < asked) break;
+      from--;
+    }
+    while (from < out.length && from > 0 && out[from].role !== 'user') from++;
+    if (!from || from >= out.length) return out;
+    const start = live[0] && live[0].kind === 'summary' ? out.slice(0, 2) : [];
+    if (from <= start.length) return out;
+    if (!this.toldLong) {
+      this.toldLong = true;
+      this.post({ type: 'notice', text: 'This chat is longer than the model can read at once, so it no longer sees the oldest messages. Type /compact to turn them into a summary it can keep.' });
+    }
+    return [...start, ...out.slice(from)];
+  }
+
+  deep() { return vscode.workspace.getConfiguration('glazecode').get('deepThinking', false) === true; }
+
+  async toggleDeep() {
+    const on = !this.deep();
+    await vscode.workspace.getConfiguration('glazecode').update('deepThinking', on, vscode.ConfigurationTarget.Global);
+    this.post({ type: 'notice', text: on ? 'Deep thinking is on: the AI thinks longer before it answers. That is better for hard problems and slower for small ones. Type /think again to turn it off.' : 'Deep thinking is off.' });
+    this.pushModel();
+  }
+
+  /** READ, SEARCH and DOCS lines of the model, answered together. */
+  async lookUp(root, asks, budget) {
+    const papers = asks.filter((a) => a.type === 'docs');
+    const own = papers.length < asks.length && root ? files.lookUp(root, asks, budget) : { text: '', names: [] };
+    const found = papers.length ? await docs.lookUp(root, papers, Math.max(4000, Math.min(16000, budget - own.text.length)), this.docsOnline()) : { text: '', names: [] };
+    return { text: [own.text, found.text].filter(Boolean).join('\n\n'), names: [...own.names, ...found.names] };
+  }
+
+  docsOnline() { return vscode.workspace.getConfiguration('glazecode').get('docs.online', false) === true; }
+
+  // ---------- restore points ----------
+  /** The file as it is now goes into this request's restore point, before anything changes it. */
+  keep(root, rel, data) {
+    if (!this.point || this.point.root !== root) this.point = restore.begin(root, this.lastUserText());
+    try { restore.keep(this.point, rel, data); } catch (e) { if (!this.toldNoPoint) { this.toldNoPoint = true; this.post({ type: 'notice', text: `Could not save a restore point: ${e.message}` }); } }
+  }
+
+  /** For repairs that say afterwards what they changed: [{ rel }]. */
+  async keeping(root, change) {
+    const before = new Map();
+    for (const rel of files.listProject(root, 300)) { try { const f = path.join(root, rel); if (fsp.statSync(f).size < 1e6) before.set(rel, fsp.readFileSync(f)); } catch { /* gone */ } }
+    const done = await change();
+    for (const x of done) if (x.rel) this.keep(root, x.rel, before.has(x.rel) ? before.get(x.rel) : null);
+    return done;
+  }
+
+  /** /restore: go back to how the project was before one of the last requests, also after a restart. */
+  async showRestore() {
+    const root = this.root();
+    const list = root ? restore.list(root) : [];
+    if (!list.length) { this.post({ type: 'notice', text: 'There is no restore point yet. Glazecode makes one by itself before a request changes your files.' }); return; }
+    const pick = await vscode.window.showQuickPick(list.map((p) => ({
+      label: `$(history) ${p.text || 'A request'}`, description: chats.ago(p.when), detail: `Before this: ${p.files.slice(0, 5).join(', ')}${p.files.length > 5 ? ` and ${p.files.length - 5} more` : ''}`, point: p,
+    })), { title: 'Go back to before a request', placeHolder: 'Everything the AI changed since then is undone', matchOnDetail: true });
+    if (pick) await this.restoreTo(root, pick.point);
+  }
+
+  async restoreTo(root, point, { sure = false } = {}) {
+    if (this.busy) { this.post({ type: 'notice', text: 'Wait until the answer is finished, then go back.' }); return; }
+    const back = [...restore.target(root, point.id)].filter(([rel, data]) => {
+      const full = files.safeJoin(root, rel);
+      return data === null ? fsp.existsSync(full) : !fsp.existsSync(full) || !fsp.readFileSync(full).equals(data);
+    });
+    if (!back.length) { this.post({ type: 'notice', text: 'Your files are already like they were then.' }); return; }
+    if (!sure) {
+      const ok = await vscode.window.showWarningMessage(`Go back to before "${point.text}"?`, { modal: true, detail: `${back.length} file${back.length === 1 ? '' : 's'} will change: ${back.slice(0, 12).map(([rel]) => rel).join(', ')}${back.length > 12 ? ' …' : ''}.\n\nChanges you made in these files since then go too. You can undo this the same way.` }, 'Go back');
+      if (ok !== 'Go back') return;
+    }
+    if (this.plan && this.plan.state !== 'done') this.stopPlan();
+    const undo = restore.begin(root, `Going back to before "${point.text}"`);
+    for (const [rel] of back) restore.keep(undo, rel);
+    const open = Array.isArray(vscode.workspace.textDocuments) ? vscode.workspace.textDocuments : [];
+    for (const [rel, data] of back) {
+      const full = files.safeJoin(root, rel);
+      const uri = vscode.Uri.file(full);
+      agent.keep(full); // its green and red marks no longer fit
+      if (data === null) { await vscode.workspace.fs.delete(uri, { useTrash: true }); continue; }
+      const doc = open.find((d) => d.uri.fsPath === full && d.isDirty);
+      if (doc) await vscode.window.showTextDocument(doc).then(() => vscode.commands.executeCommand('workbench.action.files.revert')); // unsaved text would win over the file
+      fsp.mkdirSync(path.dirname(full), { recursive: true });
+      await vscode.workspace.fs.writeFile(uri, data);
+    }
+    this.point = null;
+    this.goodFiles = null;
+    preview.refresh();
+    this.post({ type: 'notice', text: `Back to before "${point.text}": ${back.length} file${back.length === 1 ? '' : 's'} restored. Type /restore to undo that.` });
+  }
+
+  /** /memory: what the AI remembers about this project, as a file you can change. */
+  async showMemory() {
+    const root = this.root();
+    if (!root) { this.post({ type: 'notice', text: 'Open a project folder first: the AI remembers things per project.' }); return; }
+    await vscode.window.showTextDocument(vscode.Uri.file(memory.open(root)), { preview: false });
+  }
+
+  remembers() { return vscode.workspace.getConfiguration('glazecode').get('memory.enabled', true) !== false; }
 
   /** /compact: replace the chat so far with a short summary, so long chats fit small models again. */
   async compact(focus) {
@@ -465,7 +640,7 @@ class ChatViewProvider {
     const r = this.root();
     const name = r && doc.uri.scheme === 'file' && !path.relative(r, doc.uri.fsPath).startsWith('..') ? path.relative(r, doc.uri.fsPath).replace(/\\/g, '/') : vscode.workspace.asRelativePath(doc.uri, false);
     const fence = doc.uri.scheme === 'file' ? `${path.extname(doc.fileName).slice(1) || doc.languageId} ${name}` : doc.languageId;
-    const max = vscode.workspace.getConfiguration('glazecode').get('maxContextChars', 24000);
+    const max = modelinfo.room();
     const sel = editor.selection;
     if (!sel.isEmpty) {
       return {
@@ -521,7 +696,7 @@ class ChatViewProvider {
       case 'updateLater': this.updateLater = m.version; return this.pushUpdate();
       case 'chats': return this.showChats();
       case 'openChat': return this.openChat(m.id);
-      case 'send': return this.send(m.text);
+      case 'send': return this.send(String(m.text || ''), { images: m.images });
       case 'models': return this.pushModels();
       case 'useModel': return connections.use(this.context.globalState, m.baseUrl, m.model);
       case 'setMode': return this.setMode(String(m.id || ''));
@@ -539,6 +714,8 @@ class ChatViewProvider {
       case 'attach': return this.attach();
       case 'removeAttachment': this.attachments.splice(m.index, 1); this.pushContext(); break;
       case 'rules': return this.editRules();
+      case 'memory': return this.showMemory();
+      case 'restore': return this.showRestore();
       case 'mentionQuery': {
         const root = this.root();
         const now = Date.now();
@@ -619,8 +796,10 @@ class ChatViewProvider {
   websiteWork(snap) {
     if (this.plan && this.plan.web) return true;
     if ((this.plan && this.plan.lang) || this.notWebsite(this.lastUserText())) return false;
+    const there = snap && langs.fromFiles(snap.list);
+    if (there && there.id === 'other') return false; // a page inside a bigger project follows that project's look
     if (planner.isWebsite(this.lastUserText())) return true;
-    return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !langs.fromFiles(snap.list);
+    return !!snap && snap.list.some((f) => /(^|\/)index\.html$/i.test(f)) && !there;
   }
 
   /**
@@ -632,6 +811,9 @@ class ChatViewProvider {
     const list = root ? files.listProject(root, 300) : [];
     const onDisk = langs.fromFiles(list);
     if (onDisk) return onDisk;
+    // a lone script without a package.json or a page: Node when it loads modules or reads its arguments or settings
+    const scripts = list.filter((f) => /\.(?:m|c)?js$/i.test(f));
+    if (scripts.length && scripts.length <= 20 && !list.some((f) => /\.html?$/i.test(f)) && scripts.some((f) => { try { return /\brequire\s*\(|\bfrom\s+['"]node:|\bprocess\.(?:argv|env|stdin|exit)/.test(fsp.readFileSync(path.join(root, f), 'utf8')); } catch { return false; } })) return langs.byId('node');
     const named = langs.fromText(text);
     if (named) return named;
     if (!this.notWebsite(text) && (list.length >= 3 || planner.isWebsite(text) || !langs.program(text))) return null;
@@ -652,6 +834,7 @@ class ChatViewProvider {
     if (opts.final && this.canRun()) {
       const add = devserver.missingReactFiles(run.root);
       if (add) {
+        for (const rel of Object.keys(add)) this.keep(run.root, rel);
         for (const [rel, content] of Object.entries(add)) fsp.writeFileSync(path.join(run.root, rel), content);
         this.post({ type: 'notice', text: `Added ${Object.keys(add).join(' and ')} so this React app can run (the AI left ${Object.keys(add).length === 1 ? 'it' : 'them'} out).` });
       }
@@ -691,7 +874,7 @@ class ChatViewProvider {
     const ctx = { root, tool, files: langs.sources(files.listProject(root, 300)) };
     const cmd = lang.run(ctx) && runner.withArgs(lang.run(ctx), args);
     if (!cmd) return status(`couldn't find where the program starts (${lang.rules[0].split(':')[0]})`, { error: true });
-    for (const x of await langs.fixProject(root, lang, ctx.files.concat(files.listProject(root, 300).filter((f) => f === 'requirements.txt')))) {
+    for (const x of await this.keeping(root, () => langs.fixProject(root, lang, ctx.files.concat(files.listProject(root, 300).filter((f) => f === 'requirements.txt'))))) {
       stats.count(`autofix.${x.kind}`);
       this.post({ type: 'notice', text: `Fixed without the AI: ${x.rel} ${x.what}.` });
     }
@@ -722,7 +905,8 @@ class ChatViewProvider {
 
   /** Persist the chat (and a still-streaming partial answer) so it survives a closed window. */
   save(partial) {
-    let msgs = this.messages.slice(-60);
+    // pictures stay out of the saved chat: a few of them are bigger than everything else in it
+    let msgs = this.messages.slice(-60).map(({ images, ...m }) => (images && images.length ? { ...m, pictures: images.length } : m));
     if (partial) msgs = [...msgs, { role: 'assistant', content: partial, interrupted: true }];
     while (msgs.length > 2 && JSON.stringify(msgs).length > 2e6) msgs = msgs.slice(2);
     this.context.globalState.update(SAVE_KEY, { id: this.chatId, messages: msgs, projectRoot: this.projectRoot, plan: this.plan });
@@ -756,7 +940,7 @@ class ChatViewProvider {
     preview.refresh();
   }
 
-  /** How many READ/SEARCH rounds have run since the user's last message (they stop at 4). */
+  /** How many READ/SEARCH rounds have run since the user's last message (they stop at 8). */
   lookupsInARow() {
     let n = 0;
     for (let i = this.messages.length - 1; i >= 0; i--) {
@@ -791,6 +975,9 @@ class ChatViewProvider {
           const to = files.safeJoin(root, o.to);
           if (!fsp.existsSync(from)) { notes.push(`${o.from} is not there`); continue; }
           if (fsp.existsSync(to)) { notes.push(`${o.to} already exists, so ${o.from} stayed`); continue; }
+          const moved = [];
+          if (fsp.statSync(from).isDirectory()) { try { snapshot(from, o.from, moved); } catch { /* too big for the restore point; undo all still moves it back */ } } else moved.push({ rel: o.from });
+          for (const f of moved) { this.keep(root, f.rel); this.keep(root, o.to + f.rel.slice(o.from.length)); }
           fsp.mkdirSync(path.dirname(to), { recursive: true });
           await vscode.workspace.fs.rename(uri(o.from), uri(o.to), { overwrite: false });
           run.ops.push(() => vscode.workspace.fs.rename(uri(o.to), uri(o.from), { overwrite: false }));
@@ -801,6 +988,7 @@ class ChatViewProvider {
           if (!fsp.existsSync(full)) continue;
           const copy = [];
           snapshot(full, o.path, copy);
+          for (const f of copy) this.keep(root, f.rel, f.data);
           for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (t.input instanceof vscode.TabInputText && (t.input.uri.fsPath === full || t.input.uri.fsPath.startsWith(full + path.sep))) await vscode.window.tabGroups.close(t, true);
           await vscode.workspace.fs.delete(uri(o.path), { recursive: true, useTrash: true });
           run.ops.push(async () => { for (const f of copy) { const p = files.safeJoin(root, f.rel); fsp.mkdirSync(path.dirname(p), { recursive: true }); if (!fsp.existsSync(p)) fsp.writeFileSync(p, f.data); } });
@@ -836,14 +1024,19 @@ class ChatViewProvider {
   }
 
   async send(text, opts = {}) {
+    const images = (Array.isArray(opts.images) ? opts.images : []).filter((u) => typeof u === 'string' && u.length < 8e6 && PICTURE.test(u)).slice(0, 4);
+    if (!text.trim() && images.length) text = 'Look at this picture.';
     if (this.busy || !text.trim()) return;
     this.dropCommands();
-    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team|run|rules)\b\s*([\s\S]*)$/i);
+    const cmd = text.trim().match(/^\/(compact|clear|new|ask|agent|team|run|rules|restore|memory|think)\b\s*([\s\S]*)$/i);
     if (cmd) {
       const name = cmd[1].toLowerCase();
       if (name === 'compact') return this.compact(cmd[2].trim());
       if (name === 'run') return this.runProgram(null, runner.words(cmd[2].trim()));
       if (name === 'rules') return this.editRules();
+      if (name === 'restore') return this.showRestore();
+      if (name === 'memory') return this.showMemory();
+      if (name === 'think') return this.toggleDeep();
       if (name === 'clear' || name === 'new') return this.clear();
       return this.setMode(name);
     }
@@ -853,7 +1046,7 @@ class ChatViewProvider {
     if (!c.chatModel) { this.post({ type: 'error', message: 'No model connected yet.', configure: true }); return; }
     const lang = this.currentMode().base === 'agent' ? this.langFor(this.root(), text) : null;
     this.toldMissing = this.toldMissing || new Set();
-    if (lang && !lang.engine && (lang.tools || []).length && !langs.tool(lang) && !this.toldMissing.has(lang.id)) {
+    if (lang && !lang.engine && lang.id !== 'other' && (lang.tools || []).length && !langs.tool(lang) && !this.toldMissing.has(lang.id)) {
       this.toldMissing.add(lang.id);
       this.post({ type: 'notice', text: `${lang.name} isn't installed on this PC, so Glazecode can write the code but can't check or run it. Install it from ${lang.install} and restart Glazecode.` });
     }
@@ -862,7 +1055,8 @@ class ChatViewProvider {
       this.post({ type: 'notice', text: 'Node.js isn\'t installed, so React will run from a CDN without a build step. Install Node.js LTS from nodejs.org and restart Glazecode to get real Vite projects.' });
     }
 
-    const max = vscode.workspace.getConfiguration('glazecode').get('maxContextChars', 24000);
+    await providers.learnAbout();
+    const max = modelinfo.room();
     const parts = [];
     const labels = [];
     const ed = this.includeEditor && this.editorContext();
@@ -888,62 +1082,152 @@ class ChatViewProvider {
     const content = parts.length ? `<context>\n${parts.join('\n\n')}\n</context>\n\n${text}` : text;
     // A message that never got an answer is replaced, so user/assistant turns keep alternating.
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
-    this.messages.push({ role: 'user', content, display: text, contextLabels: labels });
-    this.post({ type: 'user', text, contextLabels: labels });
+    // a reply to the AI's own questions belongs to the request they were about
+    const asked = this.pendingAsk;
+    this.pendingAsk = null;
+    this.messages.push({ role: 'user', content, display: text, contextLabels: labels, ...(images.length ? { images } : {}), ...(asked ? { kind: 'answers' } : {}) });
+    this.post({ type: 'user', text, contextLabels: labels, images });
     this.pushContext();
     this.save();
     this.repairAttempt = 0;
     this.netRetries = 0;
+    this.editTries = 0;
+    this.gaveUp = false; // some changes could not be made, and the tests were asked instead (once per request)
+    this.unproven = false;
+    this.touched = new Set();
+    this.point = null;
+    this.looks = 0;
+    this.examplesRun = 0;
+    this.lastFaults = '';
+    this.lastFailure = '';
+    this.failures = new Set(); // every failure of this request, to know one that comes back after another
+    this.proofFails = 0;
+    this.startedOver = 0;
+    this.tries = 1;
+    this.examplesJudged = false;
+    this.nudges = 0;
+    this.lastCommands = '';
+    this.wanted = agent.wantedFiles(text, this.root() ? files.listProject(this.root(), 2000) : []);
+    this.judged = false;
+    this.toldBlind = false;
     this.verifyToken++;
     this.turn++;
     if (this.plan && this.plan.state !== 'done') this.stopPlan(); // a new request replaces an unfinished plan
+    if (asked) return this.begin(`${asked.goal}\n\nBefore starting you asked:\n${asked.questions.map((q) => `- ${q.q}`).join('\n')}\nThe user replied (if this is a different request, do that one instead):\n${text}`, { answered: true });
+    return this.begin(text);
+  }
+
+  /** Plans the request when it needs that, then builds it. `answered`: the user has replied to the AI's questions about it. */
+  async begin(text, { answered = false } = {}) {
     const root = this.root();
     const mode = vscode.workspace.getConfiguration('glazecode').get('agent.stepByStep', 'auto');
+    if (this.currentMode().base === 'agent' && root && await this.renameHere(root, text)) return;
     if (this.currentMode().team) {
-      await this.makePlan(text);
+      await this.makePlan(text, { answered });
       await this.advancePlan();
       return this.teamReview(text);
     }
-    if (this.currentMode().base === 'agent' && planner.needsPlan(text, { mode, projectFiles: root ? files.listProject(root, 20).length : 0 })) {
-      await this.makePlan(text);
+    if (this.currentMode().base === 'agent' && (answered || planner.needsPlan(text, { mode, projectFiles: root ? files.listProject(root, 20).length : 0, small: modelinfo.small() }))) {
+      await this.makePlan(text, { answered });
       return this.advancePlan();
     }
     this.plan = null;
     await this.answer(0);
   }
 
+  /** A clear rename is done here, exactly and without the AI (see rename.js). True when nothing else was asked for. */
+  async renameHere(root, text) {
+    const list = files.listProject(root, 4000);
+    let p = null;
+    try { p = list.length < 4000 ? rename.plan(root, list, text) : null; } catch { /* then the AI does it */ }
+    if (!p || (!p.write.size && !p.moves.length)) return false;
+    const full = (rel) => files.safeJoin(root, rel);
+    const names = [...new Set([...p.write.keys(), ...p.moves.flatMap((m) => [m.from, m.to])])];
+    const open = Array.isArray(vscode.workspace.textDocuments) ? vscode.workspace.textDocuments : [];
+    if (open.some((d) => d.isDirty && names.some((n) => full(n) === d.uri.fsPath))) return false; // text that isn't saved yet
+    for (const n of names) this.keep(root, n);
+    for (const m of p.moves) await vscode.workspace.fs.rename(vscode.Uri.file(full(m.from)), vscode.Uri.file(full(m.to)), { overwrite: false });
+    for (const [rel, t] of p.write) { await vscode.workspace.fs.writeFile(vscode.Uri.file(full(rel)), Buffer.from(t)); this.touched.add(rel); }
+    for (const m of p.moves) this.touched.add(m.to);
+    stats.count('rename.here');
+    this.unproven = true;
+    this.lastOutcome = 'ok';
+    const said = `Renamed ${p.said} everywhere it is used (${names.filter((n) => fsp.existsSync(full(n))).join(', ')}).`;
+    preview.refresh();
+    if (p.more) {
+      const own = this.messages[this.messages.length - 1];
+      if (own && own.role === 'user') own.content += `\n\n(Glazecode has done the renaming already: ${said} Do only the rest of the request.)`;
+      this.post({ type: 'notice', text: `${said} The AI does the rest.` });
+      return false;
+    }
+    this.messages.push({ role: 'assistant', content: said });
+    this.post({ type: 'notice', text: `${said} Type /restore to undo it.` });
+    this.save();
+    this.prove(root, 0, false);
+    return true;
+  }
+
+  /** What the request asked for and the work so far doesn't have: only what is certain. */
+  unfinished(root) {
+    const out = [];
+    const ask = this.plan ? this.plan.goal : this.lastUserText();
+    if (/\b(?:add|write|with|and|include|including)\b[^.\n]{0,24}\b(?:unit )?tests?\b(?!\s*(?:passes|pass|still|run|app))/i.test(ask) && !/\b(?:no|without|don'?t)\b[^.\n]{0,20}\btests?\b/i.test(ask)
+      && ![...this.touched].some((f) => /(^|[\\/._-])(?:tests?|specs?)([\\/._-]|$)/i.test(f))) out.push('The request asks for tests, but no test file was written or changed.');
+    const before = (rel) => { const b = this.point && this.point.files[rel]; return b ? Buffer.from(b, 'base64').toString('utf8') : ''; };
+    try {
+      for (const s of calls.slips(root, this.touched)) {
+        const m = s.match(/^(\S+) takes "([\w$]+)" from another file but never uses it/);
+        if (m && !new RegExp(`(?<![\\w$])${m[2].replace(/\$/g, '\\$')}(?![\\w$])`).test(before(m[1]))) out.push(s);
+        else if (/has the same name as the imported function|always fails, because the new|adds or counts the function/.test(s)) out.push(s);
+      }
+    } catch { /* only a help */ }
+    return out;
+  }
+
   // ---------- step-by-step mode ----------
 
   /** Ask the model for a short plan, then build it one step at a time. */
-  async makePlan(goal) {
+  async makePlan(goal, { answered = false } = {}) {
     const lang = this.langFor(this.root(), goal);
-    if (planner.isWebsite(goal) && !lang && !this.currentMode().team) return this.makeWebsitePlan(goal);
+    const root = this.root();
+    const existing = !!root && files.listProject(root, 20).length >= 3;
+    if (planner.isWebsite(goal) && !lang && !existing && !this.currentMode().team) return this.makeWebsitePlan(goal);
     this.plan = { goal, steps: [], index: -1, state: 'planning', lang: lang && lang.id };
     this.post({ type: 'planStart' });
     const ctl = new AbortController();
     this.busy = ctl;
     let text = '';
     let failed = null;
-    const env = lang ? langs.planNote(lang) : this.canRun()
-      ? 'The project will use Vite + React with npm (Glazecode runs npm install and the dev server itself).'
+    const own = this.messages[this.messages.length - 1];
+    const max = modelinfo.room();
+    const env = existing ? (lang ? `The project is written in ${lang.name}.` : '') : lang ? langs.planNote(lang) : this.canRun()
+      ? 'If it is something for the browser, the project uses Vite + React with npm (Glazecode runs npm install and the dev server itself). Anything else (a phone app, an extension, a mod, firmware, a desktop program, …) uses the language and project files that are normal for it, and step 1 names them.'
       : 'npm is not available: plain HTML/CSS/JS files that open directly in a browser (React from a CDN only if asked).';
     try {
       const target = this.currentMode().team ? await this.teamTarget('planner') : {};
       if (target.who) this.post({ type: 'planBy', who: `planner · ${target.model || providers.config().chatModel}` });
-      for await (const d of providers.streamChat({
-        model: target.model,
-        server: target.server,
-        system: `${planner.PLANNER_PROMPT}\n${env}${files.rulesPrompt(this.root())}`,
-        messages: [{ role: 'user', content: goal }],
-        purpose: 'plan',
-        signal: ctl.signal,
-      })) {
-        text += d;
-        this.post({ type: 'planDelta', text: stripThink(text) });
+      const snap = existing ? files.projectSnapshot(root, max * 0.6, null, goal) : null;
+      const ask = !answered && !planner.precise(goal) && vscode.workspace.getConfiguration('glazecode').get('agent.askFirst', true) !== false;
+      const papers = existing ? this.connections(root, goal) + docs.prompt(root, this.docsOnline(), goal) : '';
+      const system = `${existing ? planner.PLANNER_EXISTING : planner.PLANNER_PROMPT}\n${env}\n\n${planner.understand(ask)}${files.rulesPrompt(root)}${this.remembers() ? memory.prompt(root) : ''}${papers}${this.before()}${snap ? `\n\nThe project:\n${snap.text}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.slice(0, 200).join(', ')}` : ''}` : ''}`;
+      const talk = [{ role: 'user', content: goal, ...(own && own.images ? { images: own.images } : {}) }];
+      for (let round = 0; ; round++) {
+        text = '';
+        for await (const d of providers.streamChat({ model: target.model, server: target.server, system, messages: talk, purpose: 'plan', deep: this.deep(), signal: ctl.signal, onBlind: () => this.sayBlind() })) {
+          text += d;
+          this.post({ type: 'planDelta', text: stripThink(text) });
+        }
+        // the planner may look at the code first
+        const asks = existing && round < 3 ? files.lookups(text) : [];
+        if (!asks.length) break;
+        const found = await this.lookUp(root, asks, Math.max(6000, max * 0.4));
+        this.post({ type: 'planDelta', text: `Reading ${found.names.join(', ')}…` });
+        talk.push({ role: 'assistant', content: stripThink(text) }, { role: 'user', content: `${found.text}\n\nThat is what you asked for. ${round < 2 ? 'Now write the plan (ask for more the same way only if you really need it).' : 'Now write the plan.'}` });
       }
     } catch (e) { failed = e; }
     this.busy = null;
-    const steps = planner.parsePlan(stripThink(text));
+    const { brief, rest } = planner.splitBrief(stripThink(text));
+    const steps = files.lookups(text).length ? [] : planner.parseSteps(rest);
     if (failed && failed.name === 'AbortError') {
       this.plan = null;
       this.lastOutcome = 'stopped';
@@ -951,16 +1235,53 @@ class ChatViewProvider {
       this.save();
       return;
     }
+    // a wrong guess would waste the work: the AI asks, and starts when it has the answers
+    const questions = steps.length || answered || failed || planner.precise(goal) ? [] : planner.parseAsk(text);
+    if (questions.length) {
+      this.plan = null;
+      this.lastOutcome = 'asked';
+      stats.count('brief.asked');
+      this.pendingAsk = { goal, questions };
+      this.messages.push({ role: 'assistant', content: `Before I start:\n${questions.map((q) => `- ${q.q}${q.options.length ? ` (${q.options.join(' / ')})` : ''}`).join('\n')}`, kind: 'ask' });
+      this.post({ type: 'planCancel' });
+      this.post({ type: 'ask', questions });
+      this.save();
+      return;
+    }
+    if (brief.length) { stats.count('brief.written'); this.post({ type: 'understood', lines: brief }); }
     if (steps.length < 2) {
       this.plan = null;
+      // the better version of the request goes along with it
+      if (brief.length && own && own.role === 'user') own.content += `\n\n<brief>\nWhat this request means, worked out before starting:\n${brief.map((l) => `- ${l}`).join('\n')}${steps[0] && steps[0].check ? `\nIt is done when: ${steps[0].check}` : ''}\n</brief>`;
       this.post({ type: 'planCancel', note: failed ? `Couldn't make a plan (${failed.message.split('\n')[0]}), building it in one go.` : 'Small enough to build in one go.' });
       return this.answer(0);
     }
-    this.plan = { goal, steps: steps.map((t) => ({ text: t, status: 'todo' })), index: 0, state: 'running', lang: lang && lang.id };
-    this.messages.push({ role: 'assistant', content: `Plan:\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`, kind: 'plan' });
+    this.plan = { goal, steps: steps.map((s) => ({ ...s, status: 'todo' })), index: 0, state: 'running', lang: lang && lang.id, existing };
+    this.messages.push({ role: 'assistant', content: `${brief.length ? `What the user wants:\n${brief.map((l) => `- ${l}`).join('\n')}\n\n` : ''}Plan:\n${steps.map((s, i) => `${i + 1}. ${s.text}${s.check ? ` (done when: ${s.check})` : ''}`).join('\n')}`, kind: 'plan' });
     this.save();
     this.postPlan();
     await this.runStep(0);
+  }
+
+  /** Where the things the request talks about are in the code, and who calls them (see calls.js). */
+  connections(root, text) {
+    if (!root) return '';
+    let found = '';
+    try { found = calls.about(root, files.listProject(root, 2000), text); } catch { /* only a help: never in the way */ }
+    return found ? `\n\nWhat the request talks about, looked up in the code:\n${found}\nMake the change where the thing is made, and keep every caller working.` : '';
+  }
+
+  /** What was said before this request, in short: "fix it" only makes sense with it. */
+  before() {
+    const said = this.messages.slice(0, -1).filter((m) => !m.compacted && ['plan', 'lookup', 'summary-ack', 'continue', 'step'].indexOf(m.kind) < 0).slice(-6)
+      .map((m) => `${m.role === 'user' ? 'User' : 'You'}: ${files.withoutWrittenFiles(String(m.display || m.content)).replace(/```[\s\S]*?(```|$)/g, '').trim().slice(0, 600)}`).filter((l) => l.length > 8);
+    return said.length ? `\n\nThe chat before this request:\n${said.join('\n')}` : '';
+  }
+
+  sayBlind() {
+    if (this.toldBlind) return;
+    this.toldBlind = true;
+    this.post({ type: 'notice', text: 'This model can\'t look at pictures, so it only got your text. Describe what is on the picture, or pick a model that can see.' });
   }
 
   /** A new website: the model writes a short design brief, then we lay out the steps (see website.js). */
@@ -1044,11 +1365,12 @@ class ChatViewProvider {
     const again = p.steps[i].redone ? 'Your last try at this step broke the code and could not be repaired, so it was undone. Write it again from the start, simply and carefully: complete files, each in one code block labelled with its path.\n\n' : '';
     this.messages.push({ role: 'user', content: again + (p.brief
       ? website.stepPrompt(p.goal, p.brief, p.steps.map((s) => ({ title: s.text, kind: s.kind, variant: s.variant })), i, { vite: p.vite })
-      : planner.stepPrompt(p.goal, texts, i)), display, kind: 'step' });
+      : planner.stepPrompt(p.goal, texts, i, p.steps[i].check, modelinfo.small())), display, kind: 'step' });
     this.post({ type: 'user', text: display, kind: 'step' });
     this.save();
     this.repairAttempt = 0;
     this.netRetries = 0;
+    this.editTries = 0;
     this.verifyToken++;
     this.turn++;
     await this.answer(0);
@@ -1123,7 +1445,8 @@ class ChatViewProvider {
     const last = this.messages[this.messages.length - 1];
     if (!last || last.role !== 'assistant') return this.retry();
     last.interrupted = false;
-    this.messages.push({ role: 'user', content: CONTINUE_PROMPT, display: 'continue', kind: 'continue' });
+    this.messages.push({ role: 'user', content: continuePrompt(this.cutFile), display: 'continue', kind: 'continue' });
+    this.cutFile = null;
     this.post({ type: 'user', text: 'continue', kind: 'continue' });
     this.save();
     await this.answer(round);
@@ -1164,6 +1487,8 @@ class ChatViewProvider {
       getRoot: async () => this.ensureRoot(this.lastUserText()),
       peekRoot: () => this.root(),
       hints: this.hintFiles(),
+      wanted: this.wanted,
+      keep: (root, rel) => this.keep(root, rel),
       repair: (rel, code) => {
         if (!this.websiteWork(snap)) return code;
         const exists = (p) => !!run.root && fsp.existsSync(path.join(run.root, p));
@@ -1190,16 +1515,31 @@ class ChatViewProvider {
     // what the work is about: a big project shows the files that matter for it in full
     const step = p && p.state === 'running' && p.steps[p.index];
     const focus = [this.lastUserText(), step && step.text, asked && asked.kind === 'repair' ? (asked.errors || []).join('\n') : '', ...this.hintFiles().map((h) => h.rel)].filter(Boolean).join('\n');
-    const snap = projectRoot ? files.projectSnapshot(projectRoot, cfg.get('maxContextChars', 24000), only, focus) : null;
+    await providers.learnAbout(target.server, usedModel);
+    const server = target.server ? target.server.baseUrl : c.baseUrl;
+    const room = modelinfo.room(server, usedModel);
+    const snap = projectRoot ? files.projectSnapshot(projectRoot, room, only, focus, [...this.touched]) : null;
     // a big project with an index: the code closest in meaning to the request comes along too
     let byMeaning = '';
     if (snap && snap.big && await semantic.available()) {
       this.updateIndex(projectRoot);
-      try { byMeaning = semantic.excerpts(projectRoot, await semantic.search(projectRoot, focus, 10), cfg.get('maxContextChars', 24000) * 0.25, snap.text); } catch { /* the index server went away: the map and READ still work */ }
+      try { byMeaning = semantic.excerpts(projectRoot, await semantic.search(projectRoot, focus, 10), room * 0.25, snap.text); } catch { /* the index server went away: the map and READ still work */ }
     }
     const projectInfo = snap
       ? `Project folder: ${path.basename(projectRoot)}${snap.list.length ? '' : ' (empty)'}${snap.list.includes('package.json') ? '' : ' (no package.json)'}.${snap.text ? `\nCurrent content of the project files on disk:\n${snap.text}` : ''}${snap.skipped.length ? `\nOther files (content not shown): ${snap.skipped.join(', ')}` : ''}${byMeaning ? `\nCode that matches the request by meaning (found with the project index):\n${byMeaning}` : ''}${snap.big ? '\nThis project is too big to show whole. When you need code that is not shown in full, first reply with ONLY lines "READ path/to/file", "READ path/to/file 120-200" (a part of a long file) or "SEARCH some text" (up to 8, nothing else); Glazecode answers with the files, parts and matching lines with their line numbers, and then you do the task. Never guess what an unseen file contains.' : ''}`
       : ask ? 'No project folder is open.' : 'No project folder is open yet; a new one is created for the files you write (no package.json).';
+    const checked = !ask && projectRoot && proof.command(projectRoot, files.listProject(projectRoot, 2000));
+    const knows = [
+      !ask && planner.oneFile(this.lastUserText()) ? `\n\nThe user wants everything in ${planner.oneFile(this.lastUserText())}: write only that file. A page has its CSS in a <style> and its script in a <script> inside it, and loads no other file.` : '',
+      this.connections(projectRoot, focus),
+      docs.prompt(projectRoot, this.docsOnline(), this.lastUserText()),
+      this.remembers() ? memory.prompt(projectRoot) : '',
+      !ask && projectRoot && this.remembers() ? `\n\n${memory.RULE}` : '',
+      checked ? `\n\nGlazecode checks your work with "${checked.cmd}" after you finish. When you add or change behaviour, also add or change a test for it, written like the tests that are there.`
+        // a small model gets such tests wrong more often than the program
+        : !ask && projectRoot && this.commandsOn() && !modelinfo.small(server, usedModel) && !this.websiteWork(snap) && !proof.examples(this.lastUserText(), snap ? snap.list : []).length
+          ? '\n\nThis project has no tests. When you write functions or a program with rules that can be checked without a person, also add one short test file for those rules and the usual way to run it (in Node a "test" script in package.json, without new packages). Glazecode runs it when you are done.' : '',
+    ].join('');
     const tongue = welcome.answerLanguage();
     const own = (tongue ? `\n\nWrite your answers in ${tongue} unless the user writes in another language.` : '') + (mode.agent && mode.agent.instructions ? `\n\nThe user's "${mode.agent.name}" agent adds these instructions:\n${mode.agent.instructions}` : '');
     this.post({ type: 'start', runId, who: target.who ? `${target.who} · ${usedModel}` : '' });
@@ -1207,10 +1547,15 @@ class ChatViewProvider {
       for await (const d of providers.streamChat({
         model: target.model,
         server: target.server,
-        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun(), this.langFor(projectRoot))}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${!ask && this.commandsOn() ? `\n${commands.RULE}` : ''}${own}${files.rulesPrompt(projectRoot)}\n\n${projectInfo}`,
-        messages: this.apiMessages(),
+        system: `${cfg.get('systemPrompt') || DEFAULT_SYSTEM}\n\n${ask ? ASK_RULES : files.fileRules(this.canRun(), this.langFor(projectRoot), modelinfo.small(server, usedModel))}${!ask && this.websiteWork(snap) ? `\n\n${files.designRules()}` : ''}${!ask && this.commandsOn() ? `\n${commands.RULE}` : ''}${own}${files.rulesPrompt(projectRoot)}${knows}\n\n${projectInfo}`,
+        messages: this.withCallNote(this.apiMessages(), asked),
         purpose: 'chat',
+        // Code by chance is a bug that comes and goes: the first answer to a request is the most likely one. A repair may
+        // differ (the same answer would fail the same way), and after the same mistake it must: each try gets a new seed.
+        ...(this.currentMode().base === 'agent' ? this.answerChance(asked) : {}),
+        deep: this.deep(),
         signal: ctl.signal,
+        onBlind: () => this.sayBlind(),
         onRequest: (e) => { requestId = e.id; },
         onFinish: (r) => { finish = r; },
         onModel: (id) => { usedModel = id; this.post({ type: 'answering', model: id, who: target.who ? `${target.who} · ${id}` : '' }); },
@@ -1219,7 +1564,8 @@ class ChatViewProvider {
         // a small model can get stuck writing the same thing forever: stop it there
         if (reply.length - loopCheck > 300) {
           loopCheck = reply.length;
-          const at = files.loopStart(reply);
+          const notes = files.endlessNotes(reply);
+          const at = notes >= 0 ? notes : files.loopStart(reply);
           if (at >= 0) { looped = true; reply = reply.slice(0, at); ctl.abort(); break; }
         }
         this.post({ type: 'delta', text: d });
@@ -1230,6 +1576,11 @@ class ChatViewProvider {
     this.busy = null;
 
     reply = stripThink(reply);
+    if (looped) {
+      // everything that belongs to the task was written before it got stuck: then the answer is simply done
+      const end = files.untilLoop(reply);
+      if (end.whole) { reply = end.text; looped = false; finish = 'stop'; }
+    }
     if (looped) this.post({ type: 'notice', text: 'The model started repeating the same text over and over, so Glazecode stopped it there and cut the repeats. Ask again in other words, or pick a bigger model for this.' });
     const stopped = !!failed && failed.name === 'AbortError';
     // Server down or overloaded before anything arrived: wait and try again (10s, 30s, 60s).
@@ -1244,14 +1595,43 @@ class ChatViewProvider {
       if (pause.signal.aborted) { this.lastOutcome = 'stopped'; this.post({ type: 'error', message: `Stopped retrying.\n\n${failed.message}`, retry: true }); return; }
       return this.answer(round);
     }
+    // an empty answer (small models do this after a long error): once more, and asked for a different one
+    if (!failed && !String(reply || '').trim() && this.currentMode().base === 'agent' && !this.emptyAgain) {
+      this.emptyAgain = true;
+      const last = this.messages[this.messages.length - 1];
+      if (last && last.role === 'user') last.other = true;
+      return this.answer(round);
+    }
+    if (String(reply || '').trim()) this.emptyAgain = false;
+    // more than the model can read: less of the project goes along, and the same question again
+    if (failed && !stopped && !reply && modelinfo.tooLong(failed)) {
+      if (modelinfo.shrink(server, usedModel)) {
+        this.post({ type: 'retrying', text: 'That was more text than this model can read at once. Trying again with less of the project…', detail: failed.message });
+        return this.answer(round);
+      }
+      failed.message = `This chat is too long for ${usedModel}. Type /compact to shorten it, start a new chat, or pick a model that can read more.\n\n${failed.message}`;
+    }
     if (reply) this.netRetries = 0;
     const dropped = !!failed && !stopped && !!reply && !providers.isAuthError(failed) && !(failed instanceof providers.NotConfiguredError);
     const cut = (!failed && !looped && finish === 'length') || dropped;
-    const autoGo = cut && round < 3 && cfg.get('agent.autoContinue', true);
+    const autoGo = cut && round < 6 && cfg.get('agent.autoContinue', true);
     const interrupted = !!reply && (!!failed || cut || looped);
-    const changed = reply ? await run.finish(reply).catch(() => []) : [];
+    const changed = reply ? await run.finish(reply, { cut: interrupted }).catch(() => []) : [];
+    this.cutFile = run.cutFile || null;
     if (reply) this.messages.push({ role: 'assistant', content: reply, interrupted });
-    const ops = reply && !ask && !failed && !stopped && run.root ? await this.applyFileOps(run, files.fileOps(reply)) : [];
+    // an answer may only run commands or move files in the open project, without writing any
+    if (!ask && !run.root && projectRoot) run.root = projectRoot;
+    if (reply && !ask && !interrupted && this.remembers() && (run.root || projectRoot)) {
+      let fresh = [];
+      try { fresh = memory.add(run.root || projectRoot, memory.parse(reply)); } catch { /* a folder that can't be written to */ }
+      if (fresh.length) this.post({ type: 'notice', text: `Remembered for this project: ${fresh.join(' · ')} (type /memory to see or change it)` });
+    }
+    // a renamed file that was written under its new name leaves the old one behind
+    const old = reply && !ask && !interrupted && run.root && changed.length ? calls.leftOver(run.root, files.listProject(run.root, 2000), this.lastUserText(), changed.map((f) => f.path)) : [];
+    if (old.length && run.failedEdits) run.failedEdits = run.failedEdits.filter((f) => !old.includes(f.path));
+    // a folder named like the project itself: the model took the name of the folder it works in for something to make
+    const here = run.root ? path.basename(run.root).toLowerCase() : '';
+    const ops = reply && !ask && !failed && !stopped && run.root ? await this.applyFileOps(run, [...files.fileOps(reply).filter((o) => !(o.op === 'mkdir' && path.basename(String(o.path || '')).toLowerCase() === here)).filter((o) => !old.includes(o.path || o.from)), ...old.map((f) => ({ op: 'delete', path: f }))]) : [];
     this.save();
     this.post({ type: 'done', requestId, ms: Date.now() - started, model: usedModel, stopped, interrupted: interrupted && !autoGo, reason: dropped ? 'connection lost' : cut ? 'token limit' : stopped ? 'stopped' : failed ? 'connection lost' : '' });
     if (changed.length || ops.length) {
@@ -1270,11 +1650,56 @@ class ChatViewProvider {
       this.post({ type: 'notice', text: dropped ? `The connection to the model dropped (${failed.message.split('\n')[0]}), continuing where it stopped…` : 'The answer hit the model\'s token limit, continuing where it stopped…' });
       return this.continueAnswer(round + 1);
     }
+    // changes that didn't fit the file: the model sees what the file really says and writes only those again
+    if (!stopped && !interrupted && run.failedEdits && run.failedEdits.length) {
+      for (const f of changed) this.touched.add(f.path);
+      const names = [...new Set(run.failedEdits.map((f) => f.path))];
+      if (this.editTries < MAX_EDIT_TRIES) {
+        this.editTries++;
+        stats.count('edits.sent-back');
+        const n = run.failedEdits.length;
+        const display = `${n} change${n === 1 ? '' : 's'} did not fit ${names.join(', ')}, trying again`;
+        this.messages.push({ role: 'user', content: `Some of your changes could not be made; all the others are saved.\n\n${edits.explain(run.failedEdits)}\n\nWrite ONLY these again: ${run.failedEdits.every((f) => f.isNew) ? '' : this.shortFiles(run.root, run.failedEdits) ? 'the whole file with the change in it, complete, in a normal code block with its path' : 'changes as edit blocks that match the file as it is now'}${run.failedEdits.some((f) => f.isNew) ? `${run.failedEdits.every((f) => f.isNew) ? '' : ', and '}a new file complete, like this: \`\`\`${path.extname(run.failedEdits.find((f) => f.isNew).path).slice(1)} ${run.failedEdits.find((f) => f.isNew).path}` : ''}`, display, kind: 'repair', errors: run.failedEdits.map((f) => `${f.path}: ${f.why}`) });
+        this.post({ type: 'user', text: display, kind: 'repair', errors: run.failedEdits.map((f) => `${f.path}: ${f.why}`) });
+        this.save();
+        return this.answer(round);
+      }
+      this.lastOutcome = 'cut';
+      stats.count('edits.gave-up');
+      // in the middle of a plan one change that doesn't fit is no reason to stop: the last step checks and runs everything
+      const p = this.plan;
+      if (p && p.state === 'running' && !p.web && p.index < p.steps.length - 1 && this.touched.size && turn === this.turn) {
+        this.post({ type: 'notice', text: `Not every change of this step fitted (${names.join(', ')}). Going on; everything is checked at the end.` });
+        this.lastOutcome = 'ok';
+        this.unproven = true;
+        return;
+      }
+      this.post({ type: 'error', message: `The AI could not make every change: ${run.failedEdits.map((f) => `${f.path}: ${f.why}`).join('\n')}\n\nThe other changes are saved. Ask again in other words, or pick a stronger model.`, retry: true });
+      // the other changes may leave the project broken: its own tests say so, and what they say helps the model more
+      if (!ask && !(p && p.web) && this.touched.size && run.root && !this.gaveUp && turn === this.turn) {
+        this.gaveUp = true;
+        this.lastOutcome = 'ok';
+        this.unproven = true;
+        this.prove(run.root, round, false);
+      }
+      return;
+    }
+    // every change it wrote has the same lines before and after: nothing happened, and nobody would notice
+    if (!ask && !stopped && !interrupted && !changed.length && !ops.length && run.noChange.size && this.nudges < 2 && turn === this.turn) {
+      this.nudges++;
+      stats.count('nudge.no-change');
+      const names = [...run.noChange].join(', ');
+      const display = `the change to ${names} changed nothing, trying again`;
+      this.messages.push({ role: 'user', content: `${this.lastUserText()}\n\nYour last answer changed nothing: the new lines for ${names} were the same as the old ones. Read the code that does this now, line by line, and say in one sentence which value or condition gives the wrong result and for which input. Then write the change, with new lines that are really different.`, display, kind: 'repair', errors: [...run.noChange], alone: true, other: true });
+      this.post({ type: 'user', text: display, kind: 'repair', errors: [...run.noChange] });
+      this.save();
+      return this.answer(round);
+    }
     // the model asked to see more of a big project first (READ / SEARCH): answer, and let it go on
-    if (!stopped && !interrupted && !changed.length && !ops.length && projectRoot && this.lookupsInARow() < 4) {
-      const asks = files.lookups(reply);
+    if (!stopped && !interrupted && !changed.length && !ops.length && this.lookupsInARow() < 8) {
+      const asks = files.lookups(reply).filter((a) => projectRoot || (a.type === 'docs' && this.docsOnline()));
       if (asks.length) {
-        const found = files.lookUp(projectRoot, asks, Math.max(8000, cfg.get('maxContextChars', 24000) * 0.6));
+        const found = await this.lookUp(projectRoot, asks, Math.max(8000, room * 0.6));
         const display = `looked at ${found.names.join(', ')}`;
         this.messages.push({ role: 'user', content: `${found.text}\n\nThat is what you asked for. Now do the task (ask for more the same way only if you really need it).`, display, kind: 'lookup', errors: found.names });
         this.post({ type: 'user', text: display, kind: 'lookup', errors: found.names });
@@ -1284,14 +1709,140 @@ class ChatViewProvider {
     }
     this.lastOutcome = stopped ? 'stopped' : interrupted ? 'cut' : 'ok';
     if (stopped || !run.root) return;
-    await this.autoPreview(run, null, { final: true });
+    this.newest = run.id;
+    if (changed.length || ops.length) { this.unproven = true; this.unseen = true; this.lastCommands = ''; for (const f of changed) this.touched.add(f.path); }
+    if (changed.length || ops.length || this.repairAttempt) await this.autoPreview(run, null, { final: true });
     // In the middle of a plan, later steps still add missing pieces: check for errors after the last step.
     // A website's steps each finish a part of the page, so a broken part is fixed before the next one builds on it.
     const midPlan = this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1 && !this.plan.web;
-    if ((changed.length || this.repairAttempt) && !midPlan) await this.verify(run);
+    // A project that worked before has to work after every step.
+    if ((changed.length || this.repairAttempt) && (!midPlan || this.plan.existing)) {
+      this.checking++;
+      try { await this.verify(run); } finally { this.checking--; }
+    }
+    if (!ask && !midPlan && turn === this.turn && !this.busy && !this.checking && !this.broken && this.nudge(run.root, reply, round)) return this.answer(round);
     // commands the answer asked to run (tests, a package, git): each one waits for the user's OK in the chat
-    const wanted = !ask && !midPlan && this.commandsOn() ? commands.parse(reply) : [];
+    const listed = !ask && !midPlan && this.commandsOn() ? commands.inFolder(commands.parse(reply), run.root) : [];
+    // a command for a file nobody wrote would only fail, and its failure would send the model after working code
+    const gone = listed.filter((c) => commands.missingScript(c.cmd, run.root));
+    if (gone.length) this.post({ type: 'notice', text: `Skipped ${gone.map((c) => c.cmd).join(', ')}: ${gone.length === 1 ? 'that file is' : 'those files are'} not in the project.` });
+    // "without packages" is part of the request: installing one anyway goes against it
+    const bare = /\b(?:without|no|zero)\s+(?:any\s+)?(?:packages|dependencies|libraries|npm|frameworks?)\b|\bplain node\b/i.test(this.plan ? this.plan.goal : this.lastUserText());
+    const installs = bare ? listed.filter((c) => !gone.includes(c) && /^(?:npm|pnpm|yarn)\s+(?:i|install|add)\s+[^-\s]/.test(c.cmd)) : [];
+    if (installs.length) this.post({ type: 'notice', text: `Skipped ${installs.map((c) => c.cmd).join(', ')}: the request says no packages.` });
+    const wanted = listed.filter((c) => !gone.includes(c) && !installs.includes(c));
+    // the examples from the request are tried anyway, on a copy: no need to run the same here first
+    const same = wanted.length && this.unproven && this.mayRun() && !this.broken && this.examplesRun < 3 ? proof.examples(this.plan ? this.plan.goal : this.lastUserText(), files.listProject(run.root, 2000)) : [];
+    if (same.length && wanted.every((w) => same.includes(w.cmd) || same.some((s) => s.split(/\s+/).slice(0, 2).join(' ') === w.cmd))) wanted.length = 0;
     if (wanted.length && turn === this.turn && !this.busy && this.commandsInARow() < 6) this.askCommands(run.root, wanted, round);
+    else if (!wanted.length && turn === this.turn) {
+      const later = midPlan || ask || this.checking || (mode.team && !this.reviewing);
+      if (!later && await this.look(run)) return; // what it saw went to the model, whose answer is proven on its own
+      if (turn === this.turn) this.prove(run.root, round, later);
+    }
+  }
+
+  /**
+   * The request names a file that still isn't there (small models like to explain instead of writing it): says so once or
+   * twice, plainly. True when the model was asked again.
+   */
+  nudge(root, reply, round) {
+    const open = this.nudges < 2 && root && this.touched.size && !/\?\s*$/.test(reply) ? this.unfinished(root) : [];
+    if (open.length && !agent.wantedFiles(this.wanted.join(' '), files.listProject(root, 2000)).length) {
+      this.nudges++;
+      stats.count('nudge.unfinished');
+      this.messages.push({ role: 'user', content: `${this.plan ? this.plan.goal : this.lastUserText()}\n\nThe files in the system message already have your work on this in them, but it is not finished:\n${open.map((o) => `- ${o}`).join('\n')}\n\nCompare the request with the files, rule by rule, and write what is missing. Write only the files that change.`, display: 'something is still missing, asking for it', kind: 'repair', errors: open, alone: true });
+      this.post({ type: 'user', text: 'something is still missing, asking for it', kind: 'repair', errors: open });
+      this.save();
+      return true;
+    }
+    if (this.nudges >= 2 || !root || !this.wanted.length || /\?\s*$/.test(reply)) return false;
+    const missing = agent.wantedFiles(this.wanted.join(' '), files.listProject(root, 2000));
+    if (!missing.length) return false;
+    this.nudges++;
+    stats.count('nudge.missing-file');
+    const display = `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} still missing, asking for ${missing.length === 1 ? 'it' : 'them'}`;
+    this.messages.push({ role: 'user', content: `${missing.join(', ')} ${missing.length === 1 ? 'does' : 'do'} not exist yet, so the request is not done:\n${this.lastUserText()}\n\nWrite ${missing.length === 1 ? 'it' : 'them'} now, complete and working, with no explanation, no README and no commands. The answer starts like this:\n\`\`\`${path.extname(missing[0]).slice(1)} ${missing[0]}`, display, kind: 'repair', errors: missing });
+    this.post({ type: 'user', text: display, kind: 'repair', errors: missing });
+    this.save();
+    return true;
+  }
+
+  /** The change is written and has no errors: now the project's own tests or check script show whether it works. */
+  prove(root, round, later) {
+    if (later || !this.unproven || this.broken || this.redoStep || this.busy || this.pendingCommands || this.lastOutcome !== 'ok') return;
+    if (!this.commandsOn() || this.commandsInARow() >= 6 || (this.plan && this.plan.web)) return;
+    const list = files.listProject(root, 2000);
+    // examples in the request come first: they say what the user meant, and the project's tests may not know about it yet
+    const tries = this.mayRun() && this.examplesRun < 3 && [...this.touched].some((f) => langs.isCode(f)) ? proof.examples(this.plan ? this.plan.goal : this.lastUserText(), list, { recheck: true }) : [];
+    const copy = tries.length ? proof.copyOf(root, list) : '';
+    if (copy) {
+      this.examplesRun++;
+      this.unproven = false;
+      this.askCommands(root, tries.map((cmd) => ({ cmd, why: 'Your own example, tried on a copy of the project', seconds: 10 })), round, { proof: true, cwd: copy });
+      return;
+    }
+    const cmd = proof.command(root, list) || (this.mayRun() && [...this.touched].some((f) => langs.isCode(f)) ? proof.program(root, this.langFor(root), list) : null);
+    this.unproven = false;
+    if (!cmd) return;
+    // a server is also asked for something, in a copy: what it saves while being tried is not the user's
+    const code = cmd.seconds ? [...this.touched].filter((f) => langs.isCode(f)).map((f) => { try { return fsp.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } }).join('\n') : '';
+    const serve = cmd.seconds ? proof.server(this.plan ? this.plan.goal : this.lastUserText(), code) : null;
+    const at = serve ? proof.copyOf(root, list) : '';
+    if (at) this.askCommands(root, [{ ...cmd, serve, why: 'Glazecode\'s own check after the change: starts the program in a copy of the project and sends it a few requests from this PC' }], round, { proof: true, cwd: at, serve: true });
+    else this.askCommands(root, [cmd], round, { proof: true });
+  }
+
+  /**
+   * A page is done: open it in a browser without a window, as on a computer and on a phone. Errors it shows there are
+   * repaired; a model that can see gets the pictures to judge its own work. True when the model was asked to go on.
+   */
+  async look(run) {
+    const root = run.root;
+    if (!this.unseen || this.looks >= 2 || this.broken || this.redoStep || this.busy || this.lastOutcome !== 'ok' || !this.touched.size) return false;
+    if (this.plan && this.plan.state === 'running' && this.plan.index < this.plan.steps.length - 1) return false;
+    if (!this.mayRun() || !vscode.workspace.getConfiguration('glazecode').get('agent.look', true) || !eyes.browser()) return false;
+    if (![...this.touched].some((f) => /\.(html?|css|scss|less|jsx?|tsx?|mjs|vue|svelte|svg)$/i.test(f))) return false;
+    const shown = preview.isShowing() && preview.servedRoot() === root;
+    if (!shown && this.langFor(root)) return false; // a program, not a page
+    const turn = this.turn;
+    const status = (text, extra = {}) => this.post({ type: 'devStatus', runId: this.newest, key: 'look', text, ...extra });
+    this.looks++;
+    this.unseen = false;
+    this.checking++;
+    let shots = [];
+    let errs = [];
+    try {
+      const url = await preview.address(root);
+      if (!url) return false;
+      status('looking at the page…');
+      preview.clearErrors();
+      shots = await eyes.look(url);
+      errs = preview.takeErrors().map((e) => `Browser console: ${e}`);
+      // no text at all can be a game on a canvas, or a page that never came up
+      if (!errs.length && preview.lastLoad() === 'empty' && !/<(?:canvas|img|svg|video|iframe|input|button)\b/i.test((await eyes.dom(url)).replace(/<script[\s\S]*?<\/script>/gi, '') || '<img')) errs.push('The page opens but shows nothing (blank page).');
+    } catch { return false; } finally { this.checking--; }
+    if (turn !== this.turn || this.busy) return true;
+    if (!shots.length) { status('could not take a picture of the page', { ok: true }); return false; }
+    stats.count('look.taken');
+    this.post({ type: 'looked', runId: this.newest, shots });
+    if (errs.length && this.repairAttempt < MAX_REPAIRS) {
+      status(`the page shows ${errs.length === 1 ? 'an error' : `${errs.length} errors`}, repairing…`, { error: true });
+      this.repairAttempt++;
+      await this.repairWith(root, [...new Set(errs)].slice(0, 12).map((e) => e.slice(0, 1500)));
+      return true;
+    }
+    status('opened the page: this is how it looks', { ok: true });
+    const c = providers.config();
+    if (this.judged || modelinfo.of(c.baseUrl, c.chatModel).sees !== true) return false;
+    this.judged = true;
+    const display = 'looked at the page on a computer and a phone';
+    this.messages.push({ role: 'user', content: LOOK_PROMPT(this.lastUserText()), display, kind: 'look', images: shots.map((s) => s.url) });
+    this.post({ type: 'user', text: display, kind: 'look' });
+    this.save();
+    this.repairAttempt = 0;
+    await this.answer(0);
+    return true;
   }
 
   /** Brings the project's index up to date in the background, with its progress in the status bar. */
@@ -1358,19 +1909,80 @@ class ChatViewProvider {
     return n;
   }
 
-  askCommands(root, list, round) {
+  askCommands(root, list, round, { proof: own = false, cwd = '', serve = false } = {}) {
     const lang = this.langFor(root);
     const cfg = vscode.workspace.getConfiguration('glazecode');
     const allow = cfg.get('agent.allowedCommands', []);
     const auto = cfg.get('agent.commands', 'ask') === 'auto';
-    const items = list.map((c) => (typeof c === 'string' ? { cmd: c, why: commands.describe(c) } : c)).map(({ cmd, why }) => {
+    let served = list.map((c) => (typeof c === 'string' ? { cmd: c, why: commands.describe(c) } : c)).map((c) => this.asServer(root, c));
+    // the server above already got these requests from Glazecode, and is closed after them: curl to this PC would only fail
+    if (served.some((c) => c.serve)) served = served.filter((c) => !/^(?:curl|wget|http|iwr|Invoke-WebRequest|Invoke-RestMethod)\b.*\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b/i.test(c.cmd));
+    const items = served.map(({ cmd, why, seconds, serve }) => {
       const risky = commands.risky(cmd);
-      return { cmd, why, risky, auto: commands.allowed(cmd, allow) || (auto && !risky) };
+      return { cmd, why, risky, seconds, serve, auto: commands.allowed(cmd, allow) || (auto && !risky) };
     });
-    const p = { id: ++this.cmdSeq, root, round, lang, env: null, items, results: [], running: null, all: false };
+    const p = { id: ++this.cmdSeq, root, round, lang, env: null, items, results: [], running: null, all: false, proof: own, cwd, serve };
     this.pendingCommands = p;
     this.post({ type: 'commands', id: p.id, items, root: path.basename(root) });
     this.nextCommand(p);
+  }
+
+  /** How much chance the next answer gets: none for the first answer, some for a repair, a lot after the same mistake. */
+  answerChance(asked) {
+    if (!asked || asked.role !== 'user' || (!asked.kind && !asked.other)) return { temperature: 0, seed: 1 };
+    const again = asked.other || /exactly the same errors? came back|same error came back|did not fix it|same commands as before with the same result/i.test(String(asked.content || ''));
+    // each failed check gives a little more room, so a sure but wrong answer is not written once more
+    const more = Math.min(0.3, 0.1 * (this.proofFails || 0));
+    return { temperature: Math.round(((again ? 0.8 : 0.4) + more) * 10) / 10, seed: ++this.tries };
+  }
+
+  /**
+   * A command of the model that starts a server never ends by itself: it runs like Glazecode's own check, gets the
+   * requests the request names, and is closed after them.
+   */
+  asServer(root, c) {
+    if (c.seconds || !/^(?:node|nodemon|python3?|py|deno run|deno|bun|php -S|flask run|uvicorn|npm (?:start|run (?:dev|start|serve)))\b/i.test(c.cmd)) return c;
+    const code = [...this.touched].filter((f) => langs.isCode(f)).map((f) => { try { return fsp.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } }).join('\n');
+    if (!/\.listen\s*\(|createServer|app\.run\s*\(|serve_forever|uvicorn\.run|http\.server|Deno\.serve|Bun\.serve/.test(code)) return c;
+    return { ...c, seconds: 10, serve: proof.server(this.plan ? this.plan.goal : this.lastUserText(), code) };
+  }
+
+  /**
+   * The check fails after changes to several files of the project: tries in a copy whether it passes with one of them
+   * as it was. If so, that change is taken back (tests the AI wrote and new files are never taken back).
+   */
+  async leaveOut(p) {
+    const root = p.root;
+    const failedTest = p.results.find((r) => !r.skipped && r.code !== 0 && /^(?:npm (?:run )?test|npm t\b|yarn test|pnpm test|npx (?:jest|vitest|mocha)|node --test|py(?:thon3?)? -m pytest|pytest|go test|cargo test|dotnet test)\b/.test(r.cmd));
+    const cmd = p.proof ? p.items[0] && p.items[0].cmd : failedTest && failedTest.cmd;
+    if (!cmd || !this.point || this.point.root !== root) return false;
+    const old = restore.target(root, this.point.id);
+    const now = (rel) => { try { return fsp.readFileSync(path.join(root, rel)); } catch { return null; } };
+    const changed = [...this.touched].filter((rel) => langs.isCode(rel) && !/\.(?:json|ya?ml|toml|lock|md)$/i.test(rel) && !/(^|[\\/._-])(?:tests?|specs?)([\\/._-]|$)/i.test(rel)
+      && Buffer.isBuffer(old.get(rel)) && now(rel) && !now(rel).equals(old.get(rel)));
+    if (changed.length < 2 || changed.length > 5) return false;
+    // tests changed in this request can be wrong themselves: then they can't decide which change was wrong
+    if ([...this.touched].some((rel) => /(^|[\\/._-])(?:tests?|specs?)([\\/._-]|$)/i.test(rel))) return false;
+    const list = files.listProject(root, 2000);
+    for (const rel of changed) {
+      const copy = proof.copyOf(root, list);
+      if (!copy) return false;
+      let passed = false;
+      try {
+        fsp.writeFileSync(path.join(copy, rel), old.get(rel));
+        const r = await commands.start(cmd, copy, { env: p.env || {}, timeoutMs: 60000 }).done;
+        passed = r.code === 0;
+      } finally { proof.dropCopy(copy); }
+      if (!passed) continue;
+      const full = files.safeJoin(root, rel);
+      restore.keep(this.point, rel);
+      agent.keep(full);
+      await vscode.workspace.fs.writeFile(vscode.Uri.file(full), old.get(rel));
+      stats.count('proof.left-out');
+      this.post({ type: 'notice', text: `It works: ${cmd} passes without the change to ${rel}, so Glazecode took that change back.` });
+      return true;
+    }
+    return false;
   }
 
   /** Runs the next command when it may go by itself, or asks for it. */
@@ -1402,18 +2014,36 @@ class ChatViewProvider {
     let buf = '';
     let timer = null;
     const flush = () => { timer = null; if (buf) { this.post({ type: 'cmdData', id: p.id, index: i, text: buf }); buf = ''; } };
-    p.running = commands.start(it.cmd, p.root, {
-      env: p.env,
+    const port = it.serve ? await proof.freePort() : 0;
+    if (this.pendingCommands !== p) return;
+    p.running = commands.start(it.cmd, p.cwd || p.root, {
+      env: port ? { ...p.env, PORT: String(port) } : p.env,
+      ...(it.seconds ? { timeoutMs: it.seconds * 1000 } : {}),
       onData: (t) => { buf += t; if (!timer) timer = setTimeout(flush, 120); },
     });
-    const r = await p.running.done;
+    const program = p.running;
+    let ended = false;
+    program.done.then(() => { ended = true; });
+    const seen = port ? await proof.visits(port, it.serve, () => ended || this.pendingCommands !== p) : [];
+    if (seen.length && !ended) {
+      await new Promise((ok) => setTimeout(ok, 300)); // a crash shows a moment after the request
+      if (!ended) program.stop();
+    }
+    const r = await program.done;
+    if (seen.length && this.pendingCommands === p) {
+      r.visits = seen;
+      r.stopped = false;
+      r.code = seen.some((v) => v.bad) ? r.code || 1 : 0;
+      r.out = `${seen.map((v) => v.text).join('\n')}\n${r.out}`;
+    }
     p.running = null;
     clearTimeout(timer);
     flush();
     stats.count(`commands.${r.code === 0 ? 'ok' : 'failed'}`);
     if (this.pendingCommands !== p) return;
     p.results.push(r);
-    this.post({ type: 'cmdEnd', id: p.id, index: i, code: r.code, ok: r.code === 0 && !r.stopped && !r.timedOut, text: commands.summary(r) });
+    const started = it.seconds && (!p.cwd || p.serve) ? proof.started(r) : '';
+    this.post({ type: 'cmdEnd', id: p.id, index: i, code: r.code, ok: !!started || (r.code === 0 && !r.stopped && !r.timedOut), text: started ? `ran ${r.cmd} (${started})` : commands.summary(r) });
     this.nextCommand(p);
   }
 
@@ -1430,12 +2060,125 @@ class ChatViewProvider {
   /** Every command ran or was skipped: what they printed goes back to the model, which carries on. */
   finishCommands(p) {
     this.pendingCommands = null;
-    this.post({ type: 'cmdDone', id: p.id });
+    if (!p.doneSent) this.post({ type: 'cmdDone', id: p.id });
+    p.doneSent = true;
+    if (p.cwd) proof.dropCopy(p.cwd);
     if (!p.results.some((r) => !r.skipped)) return;
+    if (p.cwd && !p.serve) return this.judgeExamples(p);
+    const own = proof.command(p.root, files.listProject(p.root, 2000));
+    if (own && proof.covers(p.results, own)) this.unproven = false;
+    if (p.proof && p.items[0].seconds && proof.started(p.results[0])) {
+      stats.count('proof.started');
+      this.post({ type: 'notice', text: p.results[0].visits ? `It works: ${p.items[0].cmd} started and answered ${p.results[0].visits.length} request${p.results[0].visits.length === 1 ? '' : 's'}.` : `It starts: ${p.items[0].cmd} still runs after the change (${proof.started(p.results[0])}).` });
+      return;
+    }
+    if (p.proof && proof.covers(p.results, p.items[0])) {
+      // nothing for the model to do: the proof is in the card
+      stats.count('proof.passed');
+      this.post({ type: 'notice', text: `It works: ${p.items[0].cmd} passed after the change.` });
+      return;
+    }
+    // a change that broke the tests while another one fixed the bug: find it in a copy, without the AI, and take it back
+    // also when the model ran the project's tests itself: a failed test run is the same sign whoever started it
+    const testRun = !p.cwd && p.results.find((r) => !r.skipped && r.code !== 0 && /^(?:npm (?:run )?test|npm t\b|yarn test|pnpm test|npx (?:jest|vitest|mocha)|node --test|py(?:thon3?)? -m pytest|pytest|go test|cargo test|dotnet test)\b/.test(r.cmd));
+    if ((p.proof || testRun) && !p.cwd && !p.leaveTried) {
+      p.leaveTried = true;
+      this.checking++;
+      const after = (ok) => { this.checking--; if (!ok) this.finishCommands(p); };
+      this.leaveOut(p).then(after, () => after(false));
+      return;
+    }
+    if (p.proof) stats.count('proof.failed');
+    // the same commands with the same result, and no file changed in between: running them once more helps nobody
+    const sig = JSON.stringify(p.results.map((r) => [r.cmd, r.code, r.out]));
+    const again = sig === this.lastCommands;
+    this.lastCommands = sig;
+    if (again && this.circling) { this.circling = false; this.post({ type: 'notice', text: 'The AI ran the same commands again with the same result, so Glazecode stopped it. Tell it what to do differently, or pick a stronger model.' }); return; }
+    this.circling = again;
+    if (p.proof && ++this.proofFails >= 3 && this.canStartOver(p.root)) return this.startOver(p.root, p.round, commands.report(p.results));
+    if (this.proofFails >= 6) { this.post({ type: 'notice', text: `The check still fails after several tries: ${p.items[0].cmd}. Tell the AI what to do differently, pick a stronger model, or type /restore to go back.` }); return; }
     const lines = p.results.map(commands.summary);
+    // the same error after a repair: written again without a change, or changed in the wrong place
+    const failure = p.proof ? sig.replace(/\d+/g, '0') : '';
+    const back = !!failure && (failure === this.lastFailure || (this.failures || new Set()).has(failure));
+    this.lastFailure = failure;
+    if (failure) (this.failures = this.failures || new Set()).add(failure);
+    const alone = p.proof && (again || back || modelinfo.small());
     const display = p.results.length === 1 ? lines[0] : `ran ${p.results.filter((r) => !r.skipped).length} of ${p.results.length} commands`;
-    this.messages.push({ role: 'user', content: commands.report(p.results), display, kind: 'commands', errors: lines });
+    // what Glazecode can already see is wrong in the code goes along with the failure, not only after a failed test
+    const seen = !p.proof && p.results.some((r) => !r.skipped && r.code !== 0) ? (() => { try { return calls.slips(p.root, this.touched, p.results.map((r) => r.out).join('\n')); } catch { return []; } })() : [];
+    this.messages.push({ role: 'user', content: `${commands.report(p.results)}${seen.length ? `\n\nGlazecode also sees this in the code:\n${seen.map((s) => `- ${s}`).join('\n')}` : ''}${again ? '\n\nThese are the same commands as before with the same result. Do not run them again: change the code so that they work, or say in one sentence what is in the way.' : ''}${p.proof ? `\n\nThis is the project's own check, run after your change. ${this.whoIsWrong(p.root, p.results.map((r) => r.out).join('\n'))}\n\nIf it fails for a reason that has nothing to do with your change, say so in one sentence and change nothing.` : ''}${alone ? this.freshLook(again || back) : ''}`, display, kind: 'commands', errors: lines, ...(alone ? { alone: true, other: again || back } : {}) });
     this.post({ type: 'user', text: display, kind: 'commands', errors: lines });
+    this.save();
+    if (this.busy) return;
+    this.repairAttempt = 0;
+    return this.answer(p.round);
+  }
+
+  /** A failed test: which side to change. A test the AI has just written may itself expect something wrong. */
+  whoIsWrong(root, output = '') {
+    const tests = [...this.touched].filter((f) => /(^|[\\/._-])(?:tests?|specs?)([\\/._-]|$)/i.test(f));
+    const slips = (() => { try { return calls.slips(root, this.touched, output); } catch { return []; } })();
+    return `${tests.length ? `You wrote or changed ${tests.join(', ')} for this request, so a value it expects can be wrong too: work out by hand, from the request, what each failing line has to give. Correct the side that is wrong, and leave the tests that were there before as they are.` : 'Find out why it fails and fix the code, not the test, unless the request changed what the test expects.'}${slips.length ? `\n\nGlazecode noticed in the code:\n${slips.map((s) => `- ${s}`).join('\n')}` : ''}`;
+  }
+
+  canStartOver(root) {
+    return this.startedOver < 2 && !this.plan && !!this.point && this.point.root === root && Object.keys(this.point.files).length > 0 && !this.busy;
+  }
+
+  /**
+   * Repairing a wrong start again and again leads nowhere: the model keeps what is already there. So once per request the
+   * files go back to how they were (that can be undone with /restore) and it begins again, knowing what went wrong.
+   */
+  async startOver(root, round, failure) {
+    const slips = (() => { try { return calls.slips(root, this.touched, failure); } catch { return []; } })();
+    this.startedOver++;
+    stats.count('proof.started-over');
+    this.post({ type: 'notice', text: `${this.startedOver === 1 ? 'The first try' : 'The second try'} still doesn't work, so Glazecode takes it back and starts again from your files.` });
+    await this.restoreTo(root, this.point, { sure: true });
+    this.proofFails = 0;
+    this.editTries = 0;
+    this.nudges = 0;
+    this.examplesRun = 0;
+    this.examplesJudged = false;
+    this.lastFaults = '';
+    this.lastFailure = '';
+    this.lastCommands = '';
+    this.touched = new Set();
+    const display = 'starting again from your files';
+    const content = `${this.lastUserText()}\n\nAn earlier try at this was wrong and has been removed; the files are as they were before it. It ended like this:\n${failure.slice(-1500)}${slips.length ? `\n\nMistakes in it:\n${slips.map((s) => `- ${s}`).join('\n')}` : ''}\n\nBegin again and do it in another way. ${modelinfo.small() ? 'Write every file that changes, complete, each in a code block with its path.' : 'First write one short line for every rule in the request, with an example of what has to come out. Then write only the files that change.'}`;
+    this.messages.push({ role: 'user', content, display, kind: 'repair', errors: [], alone: true, other: true });
+    this.post({ type: 'user', text: display, kind: 'repair', errors: [] });
+    this.save();
+    this.repairAttempt = 0;
+    return this.answer(round);
+  }
+
+  /** For a message that goes to the model without the chat before it (see apiMessages). */
+  freshLook(again) {
+    return `\n\nThe request was:\n${this.plan ? this.plan.goal : this.lastUserText()}\n\nThe files in the system message already have your work in them.${again ? ' After your last answer exactly the same error came back, so that was not it. Find another cause and write something different.' : ''} Write only the files that have to change.`;
+  }
+
+  /** The user's own examples ran: what is clearly wrong goes back as an error, and once the AI compares the rest with the request. */
+  judgeExamples(p) {
+    const faults = proof.exampleFaults(p.results);
+    const own = proof.command(p.root, files.listProject(p.root, 2000));
+    const rest = () => { if (own) this.askCommands(p.root, [own], p.round, { proof: true }); };
+    if (!faults.length && this.examplesJudged) { this.post({ type: 'notice', text: 'Your examples run without an error.' }); return rest(); }
+    if (!faults.length) this.examplesJudged = true;
+    stats.count(`proof.examples.${faults.length ? 'failed' : 'ran'}`);
+    const sig = JSON.stringify(faults);
+    const again = faults.length > 0 && sig === this.lastFaults;
+    this.lastFaults = sig;
+    if (faults.length && this.examplesRun < 3) this.unproven = true; // tried again after the repair, also when it claims that all is well
+    if (faults.length && this.examplesRun >= 3 && this.canStartOver(p.root)) return this.startOver(p.root, p.round, `${p.results.map((r) => `$ ${r.cmd}\n${r.out || '(printed nothing)'}`).join('\n')}\n${faults.join('\n')}`);
+    const display = faults.length ? 'your examples do not work yet' : 'tried your examples';
+    const goal = this.plan ? this.plan.goal : this.lastUserText();
+    const ran = p.results.filter((r) => !r.skipped).map((r) => `$ ${r.cmd}\n${r.out || '(printed nothing)'}`).join('\n\n');
+    const content = `Glazecode ran the examples from the request, one after the other, on a fresh copy of the project:\n\n${ran}\n\nThe request was:\n${goal}\n\n${faults.length ? `This is wrong:\n${faults.map((f) => `- ${f}`).join('\n')}\n\nFix the program so that each example does what the request says. Write the corrected file.${again ? ' Your last answer did not change this, so do it in another way.' : ''}` : 'Compare every output with the request. If one does not do what the request says, fix the program. If all are right, answer with one short sentence and change nothing.'}`;
+    if (!faults.length && own) this.unproven = true; // the project's own tests still follow
+    this.messages.push({ role: 'user', content, display, kind: 'commands', errors: p.results.map(commands.summary), alone: true, other: again });
+    this.post({ type: 'user', text: display, kind: 'commands', errors: p.results.map(commands.summary) });
     this.save();
     if (this.busy) return;
     this.repairAttempt = 0;
@@ -1447,6 +2190,7 @@ class ChatViewProvider {
     const p = this.pendingCommands;
     if (!p) return;
     this.pendingCommands = null;
+    if (p.cwd) { const gone = () => proof.dropCopy(p.cwd); if (p.running && p.running.done) p.running.done.then(gone, gone); else gone(); }
     if (p.running) p.running.stop();
     this.post({ type: 'cmdDone', id: p.id, dropped: true });
   }
@@ -1471,7 +2215,7 @@ class ChatViewProvider {
       load = await preview.waitLoaded(20000);
       await sleep(1200);
     } else {
-      await sleep(1500);
+      await sleep(this.settleMs);
     }
     const errs = [];
     if (run.devError) errs.push(`npm / dev server: ${run.devError}`);
@@ -1493,11 +2237,13 @@ class ChatViewProvider {
     const lang = this.langFor(root);
     run.unchecked = null;
     if (lang) {
-      const found = this.mayRun() ? await langs.checkProject(root, lang, list) : null;
+      const found = this.mayRun() ? await langs.checkProject(root, lang, lang.id === 'other' ? [...this.touched].filter((f) => fsp.existsSync(path.join(root, f))) : list) : null;
       if (found) errs.push(...found);
       // nothing here could compile it: say so instead of "no errors"
       else run.unchecked = lang;
     }
+    // a name that a file takes from another one, which no longer gives it
+    try { for (const e of calls.broken(root, files.listProject(root, 2000), new Set([...this.touched, ...[...run.files.keys()]]))) errs.push(e); } catch { /* only an extra check */ }
     if (this.crashed && this.crashed.root === root) { errs.push(...this.crashed.errs); this.crashed = null; }
     errs.push(...preview.takeErrors().map((e) => `Browser console: ${e}`));
     errs.push(...devserver.errorsSince(root, since).map((e) => `Dev server: ${e}`));
@@ -1522,15 +2268,19 @@ class ChatViewProvider {
   async verify(run) {
     if (!vscode.workspace.getConfiguration('glazecode').get('agent.autoRepair', true)) return;
     const token = ++this.verifyToken;
+    this.broken = false;
     const status = (text, extra = {}) => this.post({ type: 'devStatus', runId: run.id, key: 'check', text, ...extra });
     status('checking for errors…');
+    // a forgotten require of a function that another file of the project exports: only one right fix
+    const linked = await this.keeping(run.root, async () => { try { return autofix.requires(run.root, [...this.touched]); } catch { return []; } });
+    if (linked.length) this.post({ type: 'notice', text: `Fixed without the AI: ${linked.map((x) => `${x.rel} ${x.what}`).join('; ')}.` });
     let errs = await this.collectErrors(run);
     if (token !== this.verifyToken) return; // the user moved on
     for (const e of errs) stats.count(`error.${hints.kind(e)}`);
     if (!errs.length) {
       if (this.repairAttempt) stats.count(`repair-loop.fixed-after.${this.repairAttempt}`);
       const u = run.unchecked;
-      const unchecked = u && (u.engine ? `${u.name} compiles the scripts itself: switch back to it to see if they build` : !this.mayRun() ? `not compiled: trust this folder to let Glazecode check ${u.name} code` : (u.tools || []).length ? `not compiled: ${u.name} isn't installed on this PC` : 'not compiled: Glazecode has no compiler for this language');
+      const unchecked = u && (u.id === 'other' ? 'no errors in the editor; nothing here could compile it' : u.engine ? `${u.name} compiles the scripts itself: switch back to it to see if they build` : !this.mayRun() ? `not compiled: trust this folder to let Glazecode check ${u.name} code` : (u.tools || []).length ? `not compiled: ${u.name} isn't installed on this PC` : 'not compiled: Glazecode has no compiler for this language');
       status(this.repairAttempt ? `fixed: no errors left after ${this.repairAttempt} repair${this.repairAttempt === 1 ? '' : 's'}` : unchecked ? `written. ${unchecked}` : 'checked: no errors found', { ok: true });
       this.repairAttempt = 0;
       this.rememberGood(run.root);
@@ -1555,6 +2305,7 @@ class ChatViewProvider {
       }
     }
     if (this.repairAttempt >= MAX_REPAIRS || run.rolledBack) {
+      this.broken = true;
       status(`still ${errs.length} error${errs.length === 1 ? '' : 's'} after ${MAX_REPAIRS} repair attempts`, { error: true });
       this.post({ type: 'repairFailed', runId: run.id, errors: errs });
       stats.count('repair-loop.gave-up');
@@ -1563,7 +2314,7 @@ class ChatViewProvider {
     }
     // mistakes with only one right fix: fixed here, then checked again, before the model is asked
     const runLang = this.langFor(run.root);
-    const fixedHere = [...autofix.fixProject(run.root), ...(runLang && (runLang.id !== 'python' || this.mayRun()) ? await langs.fixProject(run.root, runLang, files.listProject(run.root, 300)) : [])];
+    const fixedHere = await this.keeping(run.root, async () => [...autofix.fixProject(run.root), ...(runLang && (runLang.id !== 'python' || this.mayRun()) ? await langs.fixProject(run.root, runLang, files.listProject(run.root, 300)) : [])]);
     if (fixedHere.length) {
       for (const x of fixedHere) stats.count(`autofix.${x.kind}`);
       this.post({ type: 'notice', text: `Fixed without the AI: ${fixedHere.map((x) => `${x.rel} ${x.what}`).join('; ')}.` });
@@ -1613,6 +2364,7 @@ class ChatViewProvider {
       const then = good.files.get(rel);
       if (then === now.get(rel)) continue;
       const uri = vscode.Uri.file(path.join(root, rel));
+      this.keep(root, rel);
       if (then === undefined) {
         for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (t.input instanceof vscode.TabInputText && t.input.uri.fsPath === uri.fsPath) await vscode.window.tabGroups.close(t, true);
         await vscode.workspace.fs.delete(uri, { useTrash: true });
@@ -1630,10 +2382,17 @@ class ChatViewProvider {
     return back;
   }
 
+  /** Can the files of these failed changes simply be written again in full? Always the last way out, and the first for a small model. */
+  shortFiles(root, failed) {
+    if (!root || !(this.editTries > 1 || modelinfo.small())) return false;
+    return failed.filter((f) => !f.isNew).every((f) => { try { return fsp.readFileSync(files.safeJoin(root, f.path), 'utf8').split('\n').length <= files.WHOLE_LINES; } catch { return false; } });
+  }
+
   async repairWith(root, errs, { same = false } = {}) {
     const n = this.repairAttempt;
+    const papers = docs.forErrors(root, errs);
     const display = `auto-repair ${n}/${MAX_REPAIRS} · ${errs.length} error${errs.length === 1 ? '' : 's'}`;
-    const content = `${same ? 'Your last change did not fix it: exactly the same errors came back, so the cause is somewhere else. Do not write the same file again; look at the file and line each error names.\n\n' : ''}Glazecode ran the project and found these errors:\n\n${hints.explain(errs, root)}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path. If a package is missing, add it to the project's package list (package.json, requirements.txt, Cargo.toml, go.mod, the .csproj).`;
+    const content = `${same ? 'Your last change did not fix it: exactly the same errors came back, so the cause is somewhere else. Do not write the same file again; look at the file and line each error names.\n\n' : ''}Glazecode ran the project and found these errors:\n\n${hints.explain(errs, root)}${papers ? `\n\nWhat the installed package really has:\n${papers}` : ''}\n\nThe current files are in the system message. Find the real cause and fix it. Reply with one short sentence, then ${this.plan && this.plan.web ? 'the COMPLETE corrected files (only the ones that need changes), each in a code block labelled with its path' : modelinfo.small() ? 'the corrected file' : 'the fix as edit blocks (or the whole file if it is short)'}. If a package is missing, add it to the project's package list (package.json, requirements.txt, Cargo.toml, go.mod, the .csproj).`;
     if (this.messages.length && this.messages[this.messages.length - 1].role === 'user') this.messages.pop();
     this.messages.push({ role: 'user', content, display, kind: 'repair', errors: errs });
     this.post({ type: 'user', text: display, kind: 'repair', errors: errs });

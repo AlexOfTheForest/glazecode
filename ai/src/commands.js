@@ -2,6 +2,8 @@
 // The model puts them in a ```run block. Nothing runs until the user clicks Run on it in the chat
 // (or the command starts with one the user listed in glazecode.agent.allowedCommands), and the output goes back to the model.
 const cp = require('child_process');
+const fs = require('fs');
+const path = require('path');
 
 const RULE = [
   'You can run commands in the project folder: put them in a ```run block, one command per line (for example the tests, installing a package, git, a build or lint script).',
@@ -18,12 +20,18 @@ const KEEP = 12000;
  * The commands in the answer's ```run blocks, in order and without repeats, each with the comment written above it
  * (what it does and why), or Glazecode's own description of the command when there is none.
  */
+// lines Glazecode itself writes about a command that ran, and the usual first words of a program's output
+const OUTPUT = /^(?:Exit code -?\d+\.?|Output:|It printed nothing\.?|(?:up to date|added \d+ packages?|found \d+ vulnerabilit|audited \d+|npm (?:ERR!|error|warn)|Running |Server (?:is )?running|Listening on|Traceback|> \S+@\d))/i;
+
 function parse(md) {
   const text = String(md || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
   const out = [];
-  for (const m of text.matchAll(/^[ \t]*```run[ \t]*\r?\n([\s\S]*?)^[ \t]*```/gm)) {
+  for (const m of text.matchAll(/^[ \t]*```run[ \t]*([^\n`]*)\r?\n([\s\S]*?)^[ \t]*```/gm)) {
+    // "```run npm test": the command stands right behind the word
+    m[1] = m[1].trim() ? `${m[1].trim()}\n${m[2]}` : m[2];
     let joined = '';
     let why = '';
+    let skipping = false;
     // a block with one command often has its explanation as the line of text right above it
     const lines = m[1].split(/\r?\n/).filter((l) => l.trim());
     const above = text.slice(0, m.index).replace(/\s+$/, '').split('\n').pop() || '';
@@ -39,6 +47,10 @@ function parse(md) {
       if (/[\\^`]$/.test(line)) { joined += `${line.slice(0, -1).trimEnd()} `; continue; }
       const cmd = (joined + line.trimStart()).trim().replace(/^(\$|>|PS>|PS [A-Z]:\\[^>]*>)\s+/, '');
       joined = '';
+      // what an earlier command printed, copied into the block: nothing to run, and everything after it is output too
+      if (OUTPUT.test(cmd)) { skipping = true; continue; }
+      if (skipping && !/^\s*(\$|>)\s+/.test(line)) continue;
+      skipping = false;
       if (cmd && !out.some((o) => o.cmd === cmd)) out.push({ cmd, why: why.trim() || describe(cmd), own: !!why.trim() });
       why = '';
     }
@@ -106,6 +118,32 @@ function pointless(cmd) {
   const names = m[1].trim().split(/\s+/).filter((n) => !n.startsWith('-'));
   if (!names.length || !names.every((n) => PY_STDLIB.has(n.toLowerCase()))) return '';
   return `${names.join(', ')} ${names.length === 1 ? 'comes' : 'come'} with Python, so there is nothing to install`;
+}
+
+/**
+ * Every command starts in the project folder and on its own, so a `cd` line does nothing for the ones after it: it is
+ * put in front of them, or left out when it only names the project itself or a folder that isn't there.
+ */
+/** The script a command runs, when that file is not there (an invented `node index.js` in a project without one), or ''. */
+function missingScript(cmd, root) {
+  const m = String(cmd).match(/^(?:cd\s+("[^"]+"|\S+)\s*&&\s*)?(?:node|nodemon|python3?|py(?: -3)?|ruby|php|deno run|bun|ts-node|tsx)\s+(?:-\S+\s+)*([\w@./\\-]+\.(?:[cm]?[jt]s|py|rb|php))(?=\s|$)/i);
+  if (!m) return '';
+  const file = path.resolve(root, (m[1] || '').replace(/"/g, ''), m[2]);
+  return fs.existsSync(file) ? '' : m[2];
+}
+
+function inFolder(list, root) {
+  const out = [];
+  let sub = '';
+  for (const c of list) {
+    const m = c.cmd.match(/^cd\s+(?:\/d\s+)?("[^"]+"|\S+)$/i);
+    if (!m) { out.push(sub ? { ...c, cmd: `cd ${sub} && ${c.cmd}` } : c); continue; }
+    const to = path.resolve(root, sub.replace(/"/g, ''), m[1].replace(/"/g, ''));
+    const rel = path.relative(root, to);
+    const inside = rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(to);
+    sub = inside ? (/\s/.test(rel) ? `"${rel}"` : rel) : '';
+  }
+  return out;
 }
 
 /** What a command does, in plain words, or '' when Glazecode doesn't know it. */
@@ -209,4 +247,4 @@ function report(results) {
   return `${parts.join('\n\n')}\n\nThat is what the commands did. Go on with the task: fix what failed, or say briefly that it's done. Run more commands the same way only if they are needed.`;
 }
 
-module.exports = { RULE, pointless, describe, parse, risky, allowed, start, summary, report, trim, MAX_CMDS };
+module.exports = { missingScript, RULE, inFolder, pointless, describe, parse, risky, allowed, start, summary, report, trim, MAX_CMDS };

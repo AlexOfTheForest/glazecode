@@ -5,6 +5,10 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const files = require('./files');
+const edits = require('./edits');
+const langs = require('./langs');
+// text, not code: ======= is a heading there, and a much shorter version can be what was asked
+const TEXT = /\.(?:md|markdown|mdx|rst|txt|adoc)$/i;
 
 const ORIGINAL_SCHEME = 'glazecode-original';
 const originals = new Map(); // fsPath -> original text ('' for a new file)
@@ -114,7 +118,7 @@ function parseStreaming(text, final = false) {
     const partial = !final && i === last && !t.endsWith('\n');
     if (!cur) {
       if (/^\s*```/.test(line) && !partial) { cur = { info: line.replace(/^\s*```/, '').trim(), body: [], closed: false, before: prose.join('\n') }; prose = []; } else prose.push(line);
-    } else if (/^\s*```\s*$/.test(line) && !partial) {
+    } else if (/^\s*```\s*$/.test(line) && !partial && !(edits.kindOf(cur.info, cur.body.join('\n')) === 'edit' && edits.insideHunk(cur.body))) {
       cur.closed = true; blocks.push(cur); cur = null;
     } else if (!partial) {
       cur.body.push(line);
@@ -133,10 +137,27 @@ const LANG_EXT = {
   csharp: ['cs'], cs: ['cs'], 'c#': ['cs'], java: ['java'], kotlin: ['kt', 'kts'], kt: ['kt'], php: ['php'], ruby: ['rb'], rb: ['rb'],
   swift: ['swift'], dart: ['dart'], lua: ['lua'], toml: ['toml'], yaml: ['yaml', 'yml'], yml: ['yml', 'yaml'], xml: ['xml', 'csproj'], sql: ['sql'],
 };
-const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log|files|run)$/i;
+const NEVER = /^(sh|bash|shell|zsh|powershell|ps1|cmd|bat|console|terminal|text|txt|plaintext|diff|output|log|files|run|remember)$/i;
 const SRC = 'jsx?|tsx?|mjs|cjs|html?|css|scss|json|vue|svelte|py|go|rs|c|h|cpp|cc|hpp|cs|csproj|java|kt|php|rb|swift|dart|lua|toml|ya?ml|sql';
 const BARE_PATH = new RegExp(`^(?:[\\w@.\\-]+\\/)+[\\w@.\\-]+\\.(?:${SRC})$`, 'i');
+// things with a name like a file: "built in Node.js" is no file name
+const PRODUCT = /^(?:node|next|nuxt|vue|react|express|three|d3|p5|chart|angular|ember|backbone|alpine|electron|discord|socket|moment|require|solid)\.js$/i;
 const NAME_RE = new RegExp(`[\\w@\\-/]+\\.(?:${SRC}|md)\\b`, 'gi');
+
+/** The file names in a piece of text. */
+const fileNames = (text) => (String(text || '').match(NAME_RE) || []).filter((n) => !PRODUCT.test(n));
+
+/**
+ * Files a request wants that are not there yet, as [name]. Data files are left out, the program may write them itself,
+ * and so is anything the request says no to.
+ */
+function wantedFiles(text, there) {
+  const base = (f) => f.split('/').pop().toLowerCase();
+  const have = new Set(there.map(base));
+  const t = String(text || '').replace(/```[\s\S]*?```|https?:\/\/\S+/g, ' ');
+  const no = new Set(fileNames((t.match(/\b(?:no|not|without|don'?t|never|delete|remove)\b[^.,;:()\n]{0,40}?[\w@\-/]+\.\w+/gi) || []).join(' ')).map(base));
+  return [...new Set(fileNames(t).map((n) => n.replace(/^\/+/, '')))].filter((n) => !/\.(?:json|ya?ml|toml|sql|md)$/i.test(n) && !have.has(base(n)) && !no.has(base(n)));
+}
 
 /**
  * Path for a block without a path label: a "// src/App.jsx" first line, else the last matching
@@ -153,7 +174,7 @@ function inferPath(b, { hints = [], resolve = (x) => x } = {}) {
   const m = (lines[0] || '').trim().match(/^(?:\/\/|#|\/\*|<!--|--)\s*(?:file(?:name)?:?\s*)?([\w@.\-/\\]+\.\w+)\s*(?:\*\/|-->)?$/i);
   if (m && okExt(m[1])) return resolve(m[1]);
   if (BARE_PATH.test((lines[0] || '').trim()) && okExt(lines[0].trim())) return resolve(lines[0].trim());
-  const names = (b.before || '').match(NAME_RE) || [];
+  const names = fileNames(b.before);
   for (let i = names.length - 1; i >= 0; i--) if (okExt(names[i])) return resolve(names[i]);
   if (!b.closed) return undefined;
   const h = exts ? hints.filter((x) => okExt(x.rel)) : [];
@@ -166,12 +187,16 @@ class AgentRun {
   /** @param {{getRoot: () => Promise<string|null>, post: (m: object) => void}} opts */
   constructor(opts) {
     this.opts = opts;
+    this.noChange = new Set(); // files with an edit block whose old and new lines are the same
     this.files = new Map(); // rel -> state
     this.text = '';
     this.timer = null;
     this.chain = Promise.resolve();
     this.root = null;
     this.blockPaths = new Map(); // block index -> path ('' = not a file)
+    this.handled = new Map(); // block index -> the content already done, so a later block for the same file isn't overwritten by an earlier one
+    this.failedEdits = []; // changes whose SEARCH lines didn't fit the file
+    this.cutFile = null; // the file the answer stopped in the middle of
   }
 
   pathFor(b, i) {
@@ -189,6 +214,10 @@ class AgentRun {
       if (r === undefined) return undefined;
       rel = files.normalize(r || '');
     }
+    // asked for "report.js", written to src/report.js in a project without a src folder: the request counts
+    const bare = path.posix.basename(rel);
+    const top = this.root || (this.opts.peekRoot && this.opts.peekRoot());
+    if (rel !== bare && top && (this.opts.wanted || []).includes(bare) && !fs.existsSync(path.join(top, rel.split('/')[0]))) rel = bare;
     this.blockPaths.set(i, rel);
     return rel;
   }
@@ -203,7 +232,8 @@ class AgentRun {
     return this.chain;
   }
 
-  async finish(text) {
+  async finish(text, { cut = false } = {}) {
+    this.cut = cut;
     clearTimeout(this.timer);
     this.timer = null;
     this.text = text;
@@ -229,20 +259,109 @@ class AgentRun {
     const blocks = parseStreaming(this.text, final);
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
+      const open = !b.closed;
       if (final) b.closed = true;
       const rel = this.pathFor(b, i);
       if (!rel) continue;
+      const kind = edits.kindOf(b.info, b.content);
+      if (kind !== 'write') { if (b.closed && !this.handled.has(i)) await this.change(kind, rel, b, i, final && this.cut && i === blocks.length - 1 && open); continue; }
+      // nothing in it yet: it could still turn out to be an edit
+      if (!b.closed && !b.content.trim()) continue;
+      if (this.handled.get(i) === b.content) continue;
       const st = this.files.get(rel) || await this.open(rel, i);
       if (!st) return;
       // the path written as the first line inside the block is a label, not code
-      const content = files.unfence(rel, BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content);
+      let content = files.unfence(rel, BARE_PATH.test((b.content.split('\n')[0] || '').trim()) ? b.content.slice(b.content.indexOf('\n') + 1) : b.content);
+      if (final && open && this.cut) content = this.stopAt(rel, content);
+      // leftover lines of an edit block are never code (in markdown ======= is a heading, so only in code)
+      if (langs.isCode(rel) && !TEXT.test(rel) && /^(?:<{7} SEARCH|={7}|>{7} REPLACE)[ \t]*$/m.test(content)) content = content.replace(/^(?:<{7} SEARCH|={7}|>{7} REPLACE)[ \t]*\n?/gm, '');
       // a finished file is saved with its last newline: the same block again is nothing new, a later one is written and saved again
       const same = (x) => String(x ?? '').replace(/\n$/, '');
       if (st.done && same(content) === same(st.written)) continue;
       if (st.done) st.done = false;
       if (content !== st.written) await this.write(st, content);
+      if ((b.closed || final) && !st.done && !(final && open && this.cut)) {
+        // a few lines (or READ lines) in place of a whole file are a piece of it, written as if it were all of it
+        const full = (x) => String(x || '').split('\n').filter((l) => l.trim()).length;
+        const was = full(st.base);
+        if (st.base && langs.isCode(rel) && !TEXT.test(rel) && was >= 20 && full(content) * 3 < was) {
+          await this.write(st, st.base);
+          this.failedEdits.push({ path: rel, why: `This would put ${full(content)} lines in place of all ${was} lines of the file, so it was not made. To change part of a file use an edit block (<<<<<<< SEARCH, =======, >>>>>>> REPLACE); a file written in a normal code block must be complete.`, search: '', near: '' });
+          this.handled.set(i, b.content);
+          continue;
+        }
+        const safe = edits.keepLost(st.base, content, rel);
+        if (safe.kept.length) {
+          await this.write(st, safe.text);
+          this.opts.post({ type: 'notice', text: `Kept ${safe.kept.join(', ')} in ${rel}: the AI left ${safe.kept.length === 1 ? 'it' : 'them'} out, but the file still needs ${safe.kept.length === 1 ? 'it' : 'them'}.` });
+        }
+      }
       if ((b.closed || final) && !st.done) await this.complete(st);
+      if (b.closed) this.handled.set(i, b.content);
     }
+  }
+
+  /** The answer ended inside this file: keep the whole lines, and remember where to go on. */
+  stopAt(rel, content) {
+    const kept = content.replace(/\n?[^\n]*$/, '');
+    const lines = kept.split('\n');
+    if (lines.length < 30) return content; // so short that writing it again is simpler
+    this.cutFile = { rel, lines: lines.length, tail: lines.slice(-12).join('\n') };
+    return kept;
+  }
+
+  /** An edit or append block: changes the file as it is now. */
+  async change(kind, rel, b, i, cut) {
+    this.handled.set(i, b.content);
+    const root = this.root || await this.opts.getRoot();
+    const all = kind === 'edit' ? edits.hunks(b.content) : [];
+    // a "change" that changes nothing is no mistake worth asking about
+    const list = all.filter((h) => h.search.join('\n').trim() !== h.replace.join('\n').trim());
+    // a new file written as a change: complete without any markers, or with a placeholder where the old lines belong
+    if (kind === 'edit' && root && !cut && !fs.existsSync(files.safeJoin(root, rel))) {
+      const whole = edits.newFile(b.content, all);
+      if (whole) { await this.applyWhole(rel, whole); return; }
+    }
+    if (all.length && !list.length) { this.noChange.add(rel); return; }
+    if (kind === 'edit' && !list.length) {
+      if (!cut) this.failedEdits.push({ path: rel, why: 'The edit block has no complete change in it. Each one needs the three lines <<<<<<< SEARCH, ======= and >>>>>>> REPLACE.', search: '', near: '' });
+      return;
+    }
+    if (!root || (!fs.existsSync(files.safeJoin(root, rel)) && !(kind === 'append' || list.every((h) => !h.search.join('').trim())))) {
+      const same = root ? files.listProject(root, 2000).filter((f) => path.posix.basename(f) === path.posix.basename(rel)) : [];
+      this.failedEdits.push(same.length === 1
+        ? { path: same[0], why: `You wrote ${rel}, but this file is ${same[0]}.`, search: '', near: '' }
+        : { path: rel, isNew: true, why: 'There is no such file in the project. If it is new, write it complete, as a normal code block with its path. If not, check the path.', search: '', near: '' });
+      return;
+    }
+    const there = this.files.get(rel);
+    const now = there ? there.doc.getText() : fs.existsSync(files.safeJoin(root, rel)) ? (await vscode.workspace.openTextDocument(vscode.Uri.file(files.safeJoin(root, rel)))).getText() : '';
+    let next;
+    if (kind === 'append') {
+      const part = cut ? this.stopAt(rel, b.content) : b.content;
+      next = edits.append(now, part);
+      if (this.cutFile && this.cutFile.rel === rel) this.cutFile.lines = next.split('\n').length;
+    } else {
+      const r = edits.apply(now, list);
+      for (const f of r.failed) {
+        // the lines may stand in another file: then that is what the model needs to know
+        const other = f.search && !f.near ? files.listProject(root, 2000).filter((x) => x !== rel && path.extname(x) === path.extname(rel)).find((x) => { try { return edits.apply(fs.readFileSync(path.join(root, x), 'utf8'), [{ search: f.search.split('\n'), replace: [''] }]).done === 1; } catch { return false; } }) : '';
+        this.failedEdits.push({ path: rel, ...f, ...(other ? { why: `These lines are not in this file, they are in ${other}.` } : {}) });
+      }
+      next = r.text;
+      // a block written wrong can leave its own marker lines behind, which breaks the file
+      const markers = (s) => (s.match(/^(?:<{7} SEARCH|={7}|>{7} REPLACE)\s*$/gm) || []).length;
+      if (next !== now && markers(next) > markers(now)) {
+        this.failedEdits.push({ path: rel, why: 'This change would put the lines <<<<<<< SEARCH, ======= or >>>>>>> REPLACE into the file itself, so it was not made.', search: '', near: '' });
+        next = now;
+      }
+    }
+    if (next === now) return; // nothing fitted, or it was like that already
+    const st = there || await this.open(rel, i);
+    if (!st) return;
+    st.done = false;
+    await this.write(st, next);
+    await this.complete(st);
   }
 
   async applyWhole(rel, content) {
@@ -258,6 +377,7 @@ class AgentRun {
       if (!this.root) return null;
     }
     const full = files.safeJoin(this.root, rel);
+    if (this.opts.keep) this.opts.keep(this.root, rel); // the restore point gets the file as it was
     let onDisk = null;
     try { onDisk = fs.readFileSync(full, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     // Changes not yet kept (e.g. an interrupted answer being continued) still diff against the older original.
@@ -269,7 +389,7 @@ class AgentRun {
     const uri = vscode.Uri.file(full);
     const doc = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false, preserveFocus: true });
-    const st = { rel, full, uri, doc, editor, original, isNew: onDisk === null || (pending && original === ''), written: null, done: false, added: 0, removed: 0 };
+    const st = { rel, full, uri, doc, editor, original, base: onDisk || '', isNew: onDisk === null || (pending && original === ''), written: null, done: false, added: 0, removed: 0 };
     this.files.set(rel, st);
     this.opts.post({ type: 'fileStart', path: rel, isNew: onDisk === null, block });
     return st;
@@ -333,4 +453,4 @@ function showDiff(full, rel) {
   return vscode.commands.executeCommand('vscode.diff', left, vscode.Uri.file(full), `${rel} (changes by AI)`);
 }
 
-module.exports = { inferPath, register, AgentRun, lineDiff, parseStreaming, undo, keep, showDiff };
+module.exports = { wantedFiles, inferPath, register, AgentRun, lineDiff, parseStreaming, undo, keep, showDiff };

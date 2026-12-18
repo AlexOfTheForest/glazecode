@@ -120,6 +120,8 @@ h2 { margin: 6px 0 10px 4px; font: 600 15px/1.2 var(--vscode-font-family, 'Segoe
 .st-model { color: var(--strong); font: 600 14px var(--mono); }
 .st-model.none { color: var(--muted); font-weight: 400; }
 .st-host { color: var(--muted); font-size: 12px; }
+.st-note { color: var(--muted); font-size: 12px; margin-top: 6px; max-width: 60ch; line-height: 1.45; }
+.st-note div + div { margin-top: 4px; }
 .status .btns { margin: 0; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: #5c5750; flex: none; transition: background-color .3s; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 4px rgba(169, 196, 127, .15); }

@@ -128,10 +128,17 @@ API keys and the ChatGPT and Copilot sign-ins are stored in the Windows Credenti
 | **Any language** | Agent mode | Python, Rust, Go, C#, Java, C and C++, Node, PHP, Ruby, Kotlin, Swift, Dart, Lua, shell and more. Glazecode sees what the project is written in, checks the code with the real compiler when it's installed and lets the AI fix what fails. Missing packages are added for you. **Run** (or `/run`) starts the program in its own terminal tab, where you can type its input or arguments; if it crashes, **Fix it** hands the error to the AI. |
 | **Game engines** | Agent mode | Unity, Unreal Engine, Godot and Roblox (Rojo) projects: scripts go where the engine expects them, in its style, and the files the engine owns (`.meta`, scenes, `Library/`, `.uasset`) are never touched. |
 | **Big projects** | Agent and Ask | When a project is too big for the model, the code the request is about comes in full, the rest as a map of what each file declares, and the model can read and search more before it changes anything. Moves, renames and deletes are done for you, and *undo all* brings everything back. |
+| **Existing projects** | Agent mode | The AI reads the code, plans bigger changes step by step and changes only the lines it needs. Then your project's own tests or check script show whether it works, and it fixes what fails. |
+| **Understands weak requests** | Agent mode | "make it better" is enough to start: the AI first works out what you mean and shows it. Only when a wrong guess would waste the work, it asks up to 3 short questions with buttons. `/think` lets it think longer on hard problems. |
+| **Checks its own work** | Agent mode | It opens a finished page in your browser without a window, shows you how it looks on a computer and a phone, and repairs errors it finds there. A model that can see gets the pictures too. Examples in your request ("node app.js add milk" adds one) are tried on a copy of your project, and a program without tests is started once, both with your OK. |
+| **Knows your packages** | Agent mode | It reads the documentation of the exact version installed in your project, so it invents fewer functions. |
+| **Remembers** | `/memory` | Short notes about your project, kept in a file in the project that you can read and change. |
+| **Go back** | `/restore` | A restore point before every request that changes files, also after a restart. |
+| **Pictures** | `+ picture` | Paste, drop or pick a screenshot, for models that can see. |
 | **Runs commands** | Agent mode | The AI can ask to run tests, install a package or use git. Each command waits in the chat for **Run** or **Skip**, its output shows as it runs and goes back to the AI, which fixes what failed. Risky ones are marked. Commands you trust can run without asking (`glazecode.agent.allowedCommands`). |
 | **Project rules** | `/rules` | Write `.glazecode/rules.md` once ("Unity 2022, new Input System", "tests with pytest") and the AI follows it in every chat, plan and `Ctrl+I` edit. `AGENTS.md`, Cursor's `.cursorrules` and `.cursor/rules/`, and Copilot's instructions work too. |
 | **Your own agents** | Settings → Agents | Give an agent a name, instructions and its own model, then pick it from the mode menu. |
-| **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, `/run` starts the program, `/rules` opens the project's rules for the AI, plus `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
+| **Slash commands** | type `/` | `/compact` summarizes a long chat so the model keeps the thread, `/run` starts the program, `/rules` opens the project's rules for the AI, plus `/restore`, `/memory`, `/think`, `/clear`, `/ask`, `/agent`, `/team`, `/model`. |
 | **GitHub** | sidebar | Like GitHub Desktop, built in: sign in, publish a project as a private or public repository, and push your changes with one click. Git doesn't have to be installed. Secrets such as `.env` are never uploaded. |
 | **Extensions** | Settings → Extensions | Make your own: a working starter, one-click install, share it as a file or on Open VSX. Extensions can add agents and `/commands` to the chat. Find other people's with the `glazecode` tag. |
 | **First start** | | Pick your language (13 languages) and take a short tour, or skip it. |
@@ -164,6 +171,15 @@ The AI code in `ai/src` is plain JavaScript with **zero dependencies** (just `fe
 | `openrouter.js` | Picks the best free model on OpenRouter and what to do when one fails. |
 | `log.js` | The traffic log. Every call in `providers.js` goes through it. |
 | `chat.js` + `media/chat.*` | Chat panel. |
+| `edits.js` | Small changes to existing files: finds the lines to replace, and never guesses. |
+| `proof.js` | Tries the examples from your request on a copy of the project, finds its tests or check script. |
+| `rename.js` | Renames a function or file everywhere it is used, exactly and without the AI. |
+| `calls.js` | Knows which function calls which, and finds imports that lead nowhere after a change. |
+| `plan.js` | Turns a request into a brief, a question or a plan. |
+| `eyes.js` | Takes pictures of a finished page with the browser on your PC. |
+| `docs.js`, `memory.js` | Documentation of installed packages, and notes about a project. |
+| `restore.js` | Restore points on disk. |
+| `modelinfo.js` | How much a model can read and whether it sees pictures. |
 | `inlineEdit.js` | `Ctrl+I` edits and "Apply" from chat, shown as a diff. |
 | `autocomplete.js` | Ghost-text completions. |
 | `setup.js` | "Connect model" flow, first-run look. |
@@ -190,7 +206,8 @@ context.subscriptions.push(
 Requirements: Windows, [Node.js 20+](https://nodejs.org), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer (`winget install JRSoftware.InnoSetup`). There's no `npm install`: the project has no dependencies.
 
 ```powershell
-npm run check        # self-test, ~1 second
+npm run check        # self-test, about a minute
+node build/score.js --list   # real tasks to measure a model with, see build/score.js
 npm run build        # downloads VSCodium (verified by SHA-256), patches it, builds dist/
 ```
 

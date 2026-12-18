@@ -117,4 +117,71 @@ function fixProject(root) {
   return changes;
 }
 
-module.exports = { fixProject };
+/**
+ * A CommonJS file that calls a function it never declares or imports, while exactly one other file of the project
+ * exports a function of that name: the require line was forgotten (small models often do). It is added, nothing else.
+ * Only when every use of the name is a plain call, so a parameter or a variable of that name never gets one.
+ */
+function requires(root, touched) {
+  const all = (() => { try { return require('./files').listProject(root, 2000).filter((f) => /\.c?js$/.test(f) && !/(^|\/)node_modules\//.test(f)); } catch { return []; } })();
+  const read = (rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return ''; } };
+  const plain = (c) => c.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])(?:\\.|(?!\1)[^\\\n])*\1/g, (m, q) => (q ? '""' : ''));
+  const exporters = new Map();
+  for (const rel of all) {
+    const c = plain(read(rel));
+    const names = new Set();
+    for (const m of c.matchAll(/module\.exports\s*=\s*\{([^}]*)\}/g)) for (const n of m[1].split(',')) { const k = n.trim().split(/\s*:/)[0]; if (/^[\w$]+$/.test(k)) names.add(k); }
+    for (const m of c.matchAll(/(?:module\.)?exports\.([\w$]+)\s*=/g)) names.add(m[1]);
+    for (const n of names) if (new RegExp(`\\bfunction\\s+${n}\\b|\\b(?:const|let|var)\\s+${n}\\s*=\\s*(?:async\\s*)?(?:function|\\(|[\\w$]+\\s*=>)|exports\\.${n}\\s*=\\s*(?:async\\s*)?(?:function|\\()`).test(c)) (exporters.get(n) || exporters.set(n, []).get(n)).push(rel);
+  }
+  const changes = [];
+  // the other way round: "const { x } = require('./y')", and y.js defines x but forgot to export it
+  const wanted = new Map();
+  for (const rel of all) {
+    for (const m of read(rel).matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
+      let target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[2]));
+      if (!/\.c?js$/.test(target)) target = all.find((f) => f === `${target}.js` || f === `${target}.cjs` || f === `${target}/index.js`) || target;
+      if (!all.includes(target)) continue;
+      for (const n of m[1].split(',').map((x) => x.trim().split(/\s*:/)[0]).filter((x) => /^[\w$]+$/.test(x))) (wanted.get(target) || wanted.set(target, new Set()).get(target)).add(n);
+    }
+  }
+  for (const [rel, names] of wanted) {
+    if (!touched.includes(rel)) continue;
+    const raw = read(rel);
+    const c = plain(raw);
+    if (/^\s*import\s|\bexport\s/m.test(raw) || /module\.exports\s*=\s*(?!\{)|exports\.[\w$]+\s*=/.test(c)) continue; // other ways to export: left alone
+    const given = new Set();
+    const obj = c.match(/module\.exports\s*=\s*\{([^}]*)\}/);
+    if (obj) for (const n of obj[1].split(',')) given.add(n.trim().split(/\s*:/)[0]);
+    const missing = [...names].filter((n) => !given.has(n) && new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*${n}\\b|^(?:const|let|var)\\s+${n}\\s*=`, 'm').test(c));
+    if (!missing.length) continue;
+    const out = obj ? raw.replace(/module\.exports\s*=\s*\{([^}]*)\}/, (all2, list) => `module.exports = { ${[...list.split(',').map((x) => x.trim()).filter(Boolean), ...missing].join(', ')} }`) : `${raw.replace(/\s*$/, '')}\nmodule.exports = { ${missing.join(', ')} };\n`;
+    fs.writeFileSync(path.join(root, rel), out);
+    changes.push({ rel, kind: 'export', what: `now exports ${missing.join(', ')}` });
+  }
+  for (const rel of touched.filter((f) => all.includes(f))) {
+    const raw = read(rel);
+    if (/^\s*import\s|\bexport\s/m.test(raw) || !/\brequire\s*\(/.test(raw) && !/module\.exports/.test(raw)) continue; // CommonJS only
+    const c = plain(raw);
+    const add = [];
+    for (const [n, from] of exporters) {
+      if (from.length !== 1 || from[0] === rel) continue;
+      const uses = [...c.matchAll(new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))];
+      if (!uses.length || !uses.every((u) => /^\s*\(/.test(c.slice(u.index + n.length)) && !/(?:function|async)\s*$/.test(c.slice(0, u.index)))) continue;
+      let spec = path.posix.relative(path.posix.dirname(rel), from[0]).replace(/\.c?js$/, '');
+      if (!spec.startsWith('.')) spec = `./${spec}`;
+      add.push({ n, spec });
+    }
+    if (!add.length) continue;
+    const lines = raw.split('\n');
+    let at = -1;
+    lines.forEach((l, i) => { if (/\brequire\s*\(/.test(l) && /^(?:const|let|var)\s/.test(l)) at = i; });
+    if (at < 0) at = /^(['"])use strict\1;?\s*$/.test(lines[0] || '') ? 0 : -1;
+    lines.splice(at + 1, 0, ...add.map((a) => `const { ${a.n} } = require('${a.spec}');`));
+    fs.writeFileSync(path.join(root, rel), lines.join('\n'));
+    changes.push({ rel, kind: 'require', what: `got the missing ${add.map((a) => `require of ${a.n}`).join(', ')}` });
+  }
+  return changes;
+}
+
+module.exports = { fixProject, requires };

@@ -34,6 +34,9 @@
     ['/compact', 'Summarize this chat so the model has room again', 'focus (optional)'],
     ['/run', 'Run the program (Python, Rust, Go, C#, Java, C++ and more)', 'arguments (optional)'],
     ['/rules', 'Rules the AI always follows in this project'],
+    ['/restore', 'Go back to how the project was before a request'],
+    ['/memory', 'See or change what the AI remembers about this project'],
+    ['/think', 'Deep thinking on or off: slower, better for hard problems'],
     ['/clear', 'Start a new chat'],
     ['/agent', 'Agent mode: builds and edits files'],
     ['/ask', 'Ask mode: answers only, never touches files'],
@@ -160,6 +163,7 @@
   }
   function codeBlock(lang, code, open) {
     // commands wait in their own card under the answer: here they're only shown, to read or copy
+    if (/^remember$/i.test(String(lang).trim())) return ''; // shown as "Remembered: …" once it is saved
     if (/^run$/i.test(String(lang).trim())) return `<div class="code cmdsrc${open ? ' streaming' : ''}"><div class="bar"><span class="lang">commands</span><span class="acts"><button data-act="copy">copy</button></span></div><pre><code>${esc(code.replace(/\n$/, ''))}</code></pre></div>`;
     return `<div class="code${open ? ' streaming' : ''}"><div class="bar"><span class="lang">${infoLabel(lang)}</span>
       <span class="acts"><button data-act="copy">copy</button><button data-act="insert">insert</button><button data-act="apply" class="primary">apply</button></span></div>
@@ -254,8 +258,9 @@
     }
   }
 
-  function addUser(text, labels, kind, errors) {
-    if (kind === 'repair' || kind === 'lookup' || kind === 'commands') {
+  const pictureRow = (images) => (images && images.length ? `<div class="pics">${images.map((u) => (/^data:image\//.test(u) ? `<img class="pic" src="${esc(u)}" alt="attached picture" title="Click to enlarge">` : '')).join('')}</div>` : '');
+  function addUser(text, labels, kind, errors, images, gone) {
+    if (kind === 'repair' || kind === 'lookup' || kind === 'commands' || kind === 'look') {
       const el = h('div', 'msg resumed repair', `<details><summary><span class="gi">${kind === 'repair' ? ICON.wrench : ICON.cont}</span>${esc(text)}</summary><ul>${(errors || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
       messagesEl.appendChild(el); setEmpty(); toBottom(true); return;
     }
@@ -273,12 +278,40 @@
       setEmpty(); toBottom(true); return;
     }
     const el = h('div', 'msg user');
-    const chips = (labels || []).map((l) => `<span class="ctx">${esc(l)}</span>`).join('');
-    el.innerHTML = `<div class="who">you${chips}</div><div class="text">${inline(text)}</div>`;
+    const chips = [...(labels || []), ...(gone && !(images && images.length) ? [`${gone} picture${gone === 1 ? '' : 's'}`] : [])].map((l) => `<span class="ctx">${esc(l)}</span>`).join('');
+    el.innerHTML = `<div class="who">you${chips}</div>${pictureRow(images)}<div class="text">${inline(text)}</div>`;
     messagesEl.appendChild(el);
     setEmpty();
     toBottom(true);
   }
+  // ---------- what the AI understood, and what it asks before it starts ----------
+  function addUnderstood(lines) {
+    if (!lines || !lines.length) return;
+    const el = h('details', 'msg understood', `<summary>What I understood</summary><ul>${lines.map((l) => `<li>${inline(l)}</li>`).join('')}</ul>`);
+    el.open = true;
+    el.title = 'Not what you meant? Just write what is different.';
+    // it belongs above the plan that is made from it
+    if (planEl && planEl.isConnected && planEl.classList.contains('planning')) planEl.before(el); else messagesEl.appendChild(el);
+    setEmpty(); toBottom(true);
+  }
+  function addAsk(questions) {
+    for (const x of document.querySelectorAll('.askcard')) x.remove();
+    const el = h('div', 'msg askcard', `<div class="who">before I start</div>${questions.map((q, i) => `<div class="aq" data-q="${i}"><div class="aqt">${esc(q.q)}</div><div class="aqo">${q.options.map((o) => `<button data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}<div class="aqf"><button class="primary" data-go disabled>Start</button><button data-decide title="The AI picks what fits best">Decide for me</button><span>or write your own answer below</span></div>`);
+    const chosen = () => questions.map((q, i) => [q.q, ($(`.aq[data-q="${i}"] .on`, el) || { dataset: {} }).dataset.o]);
+    const say = (text) => { el.querySelectorAll('button').forEach((b) => { b.disabled = true; }); send({ type: 'send', text }); };
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || busy) return;
+      if (b.dataset.o != null) {
+        b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        $('[data-go]', el).disabled = !chosen().some(([, o]) => o);
+        if (questions.length === 1) say(b.dataset.o);
+      } else if (b.dataset.decide != null) say('Decide for me.');
+      else if (b.dataset.go != null) say(chosen().map(([q, o]) => `${q} ${o || 'You decide.'}`).join('\n'));
+    });
+    messagesEl.appendChild(el); setEmpty(); toBottom(true);
+  }
+
   // ---------- plan card (step-by-step mode) ----------
   let planEl = null;
   const STEP_ICON = { done: 'done', paused: 'pause' };
@@ -309,6 +342,7 @@
       if (li.className !== cls) li.className = cls; // only a changed step animates
       $('.pi', li).innerHTML = STEP_ICON[s.status] ? ICON[STEP_ICON[s.status]] : '';
       $('.px', li).textContent = s.text;
+      if (s.check) li.title = `Done when: ${s.check}`;
     });
     el.style.setProperty('--progress', p.steps.length ? done / p.steps.length : 0);
     const foot = $('.plan-foot', el);
@@ -317,8 +351,10 @@
       : p.state === 'running' ? '<button class="link" data-plan="planStop" title="Finish the current step, then stop">stop after this step</button>'
       : p.state === 'done' ? '<span class="ok">all steps done</span>' : '';
   }
+  /** The lines under "What the user wants:" in a saved plan. */
+  const understoodIn = (text) => ((String(text).match(/^What the user wants:\n([\s\S]*?)\n\nPlan:/) || [])[1] || '').split('\n').map((l) => l.replace(/^- /, '')).filter(Boolean);
   function planFromText(text) {
-    return { state: 'stopped', steps: String(text).split('\n').map((l) => l.match(/^\s*\d+\.\s+(.+)/)).filter(Boolean).map((m) => ({ text: m[1], status: 'todo' })) };
+    return { state: 'stopped', steps: String(text).split('\n').map((l) => l.match(/^\s*\d+\.\s+(.+?)(?: \(done when: .*\))?$/)).filter(Boolean).map((m) => ({ text: m[1], status: 'todo' })) };
   }
 
   function addAssistant(text, done = true, runId) {
@@ -364,6 +400,7 @@
   }
 
   messagesEl.addEventListener('click', (e) => {
+    if (e.target.classList.contains('pic')) { e.target.classList.toggle('big'); return; }
     const btn = e.target.closest('button[data-act]');
     if (btn) {
       const code = $('code', btn.closest('.code')).textContent;
@@ -405,6 +442,54 @@
     if (e.target.closest('[data-setkey]')) send({ type: 'setKey' });
   });
 
+  // ---------- pictures for the AI: pasted, dropped or picked ----------
+  let pics = [];
+  const MAX_PICS = 4;
+  const picFile = h('input');
+  picFile.type = 'file'; picFile.accept = 'image/*'; picFile.multiple = true; picFile.hidden = true;
+  picFile.onchange = () => { addPictures(picFile.files); picFile.value = ''; };
+  app.appendChild(picFile);
+  /** Big pictures are made smaller first: models don't see more on a bigger one, and it costs more. */
+  function smaller(file) {
+    return new Promise((resolve) => {
+      const r = new FileReader();
+      r.onerror = () => resolve('');
+      r.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve('');
+        img.onload = () => {
+          const k = Math.min(1, 1568 / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(img, 0, 0, c.width, c.height);
+          const png = c.toDataURL('image/png'); // sharp text; a photo is much smaller as JPEG
+          resolve(png.length < 1.5e6 ? png : c.toDataURL('image/jpeg', 0.88));
+        };
+        img.src = r.result;
+      };
+      r.readAsDataURL(file);
+    });
+  }
+  async function addPictures(list) {
+    for (const f of [...list].filter((x) => x && /^image\//.test(x.type))) {
+      if (pics.length >= MAX_PICS) break;
+      const u = await smaller(f);
+      if (u) pics.push(u);
+    }
+    renderChips();
+    input.focus();
+  }
+  input.addEventListener('paste', (e) => {
+    const found = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => /^image\//.test(f.type));
+    if (found.length) { e.preventDefault(); addPictures(found); }
+  });
+  const dropZone = $('#composer');
+  dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); dropZone.classList.add('drop'); } });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drop'));
+  dropZone.addEventListener('drop', (e) => { dropZone.classList.remove('drop'); if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addPictures(e.dataTransfer.files); } });
+
   // ---------- context chips ----------
   function renderChips() {
     const chips = $('#chips');
@@ -426,10 +511,19 @@
       $('.x', c).onclick = () => send({ type: 'removeAttachment', index: i });
       chips.appendChild(c);
     });
+    pics.forEach((u, i) => {
+      const c = h('span', 'chip on pic-chip', `<img src="${esc(u)}" alt="">picture<button class="x" title="Remove">×</button>`);
+      $('.x', c).onclick = () => { pics.splice(i, 1); renderChips(); };
+      chips.appendChild(c);
+    });
     const add = h('button', 'chip add', '+ file');
     add.title = 'Attach files from the workspace';
     add.onclick = () => send({ type: 'attach' });
     chips.appendChild(add);
+    const addPic = h('button', 'chip add', '+ picture');
+    addPic.title = 'Show the AI a screenshot or a drawing. You can also paste one or drop it here.';
+    addPic.onclick = () => picFile.click();
+    chips.appendChild(addPic);
     $('#emptyTitle').textContent = ctx.editor && ctx.includeEditor ? `Ask about ${ctx.editor}` : 'Ask about your code';
   }
 
@@ -438,12 +532,14 @@
   function submit() {
     if (busy) { send({ type: 'stop' }); return; }
     const text = input.value.trim();
-    if (!text) return;
+    const images = /^\//.test(text) ? [] : pics; // a command takes no pictures: they stay for the next message
+    if (!text && !images.length) return;
     input.value = '';
     autosize();
     sendBtn.classList.remove('launch'); void sendBtn.offsetWidth; sendBtn.classList.add('launch');
     setTimeout(() => sendBtn.classList.remove('launch'), 420);
-    send({ type: 'send', text });
+    send({ type: 'send', text, ...(images.length ? { images } : {}) });
+    if (images.length) { pics = []; renderChips(); }
   }
   input.addEventListener('input', () => { autosize(); slashMenu(); mentionMenu(); });
   input.addEventListener('keydown', (e) => {
@@ -632,7 +728,7 @@
         btn.title = m.model ? `${m.model} on ${m.host}. Click to switch.` : 'Connect a model';
         if (menuKind === 'model') send({ type: 'models' });
         const st = $('#sentto');
-        st.innerHTML = m.model ? `sent only to ${esc(m.host)} · <a data-log>log</a>` : '';
+        st.innerHTML = m.model ? `${m.deep ? '<b class="deep" title="Deep thinking is on. Type /think to turn it off.">deep thinking</b> · ' : ''}sent only to ${esc(m.host)} · <a data-log>log</a>` : '';
         const a = $('a', st); if (a) a.onclick = () => send({ type: 'openLog' });
         break;
       }
@@ -658,8 +754,8 @@
             return;
           }
           const before = messagesEl.children.length;
-          if (it.role === 'user') addUser(it.text, it.contextLabels, it.kind, it.errors);
-          else if (it.kind === 'plan') { planEl = planCard(false); renderPlan(planEl, planFromText(it.text)); $('.pt', planEl).textContent = 'plan'; }
+          if (it.role === 'user') addUser(it.text, it.contextLabels, it.kind, it.errors, it.images, it.pictures);
+          else if (it.kind === 'plan') { addUnderstood(understoodIn(it.text)); planEl = planCard(false); renderPlan(planEl, planFromText(it.text)); $('.pt', planEl).textContent = 'plan'; }
           else { const a = addAssistant(it.text); if (it.interrupted && i === m.items.length - 1) addResume(a.el, ''); }
           if (it.compacted) [...messagesEl.children].slice(before).forEach((x) => x.classList.add('old'));
         });
@@ -668,7 +764,17 @@
         }
         setEmpty();
         break;
-      case 'user': addUser(m.text, m.contextLabels, m.kind, m.errors); break;
+      case 'user': addUser(m.text, m.contextLabels, m.kind, m.errors, m.images); break;
+      case 'understood': addUnderstood(m.lines); break;
+      case 'ask': setBusy(false); addAsk(m.questions || []); break;
+      case 'looked': {
+        const a = answers.get(m.runId);
+        const el = h('div', 'looked', pictureRow(m.shots.map((s) => s.url)));
+        el.querySelectorAll('.pic').forEach((p, i) => { p.alt = `the page on a ${m.shots[i].label}`; p.title = `How it looks on a ${m.shots[i].label}. Click to enlarge.`; });
+        if (a) { const old = $('.looked', a.el); if (old) old.remove(); $('.meta', a.el).before(el); } else messagesEl.appendChild(el);
+        toBottom(true);
+        break;
+      }
       case 'commands': showCommands(m); break;
       case 'mentionList': showMentions(m); break;
       case 'cmdAsk': case 'cmdStart': case 'cmdData': case 'cmdEnd': case 'cmdDone': commandEvent(m); break;

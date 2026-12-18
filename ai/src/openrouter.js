@@ -70,10 +70,19 @@ const stale = (now = Date.now()) => now - learned > FRESH_MS;
 const names = () => models.map((m) => m.id);
 
 /** The models to try for one request: the best ones that work right now, or the two that rest the shortest when none do. */
-function candidates(now = Date.now()) {
+function candidates(now = Date.now(), pictures = false) {
   const until = (m) => resting.get(m.id) || 0;
   const ready = models.filter((m) => until(m) <= now);
+  if (pictures) ready.sort((a, b) => sees(b) - sees(a)); // still the best first among those that can see
   return ready.length ? ready.slice(0, MAX_TRIES) : models.slice().sort((a, b) => until(a) - until(b)).slice(0, 2);
+}
+
+/** Can it look at pictures? */
+const sees = (m) => ((m.architecture && m.architecture.input_modalities) || []).includes('image');
+/** What best-free-auto can take: as much text as the smallest of the models it tries first. */
+function size() {
+  const first = candidates();
+  return first.length ? { window: Math.min(...first.map((m) => m.context_length)), sees: models.some(sees) } : {};
 }
 
 /** Leave a model alone for a while after it failed. */
@@ -114,4 +123,4 @@ function allFailed(last) {
 
 const reset = () => { models = []; learned = 0; resting.clear(); };
 
-module.exports = { AUTO, BASE, is, isAuto, isFree, rank, learn, stale, names, candidates, rest, extras, final, allFailed, reset };
+module.exports = { AUTO, BASE, is, isAuto, isFree, rank, learn, stale, names, candidates, size, rest, extras, final, allFailed, reset };

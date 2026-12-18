@@ -18,7 +18,9 @@ Glazecode is a code editor that can read your code and send it to an AI model, s
 | You connect OpenRouter | `openrouter.ai` | Once, your key, to check that it works. Then the list of models every hour while you use them, and the same as a chat. On **best-free-auto** only models with a price of 0 are used. The companies behind free models may keep what you send or train on it: you choose in OpenRouter's [privacy settings](https://openrouter.ai/settings/privacy) | Pick another provider |
 | You pick GitHub Models as your AI | `models.github.ai` | The same as a chat | Pick another provider |
 | The first start, if you pick a language other than English | `open-vsx.org` | Downloads that language's menu pack | Pick English, or skip it |
-| You open "Connect model", or the home screen shows model status | Your endpoint's `/models` | Nothing but the request | Don't open the home screen |
+| You open "Connect model", the home screen shows model status, or you chat with a model for the first time after a start | Your endpoint's `/models` (Ollama: `/api/show`), to learn how much text the model can read and whether it sees pictures | The model's name | Don't connect a model |
+| You add a picture to a message, or a finished page is checked by a model that can see | **The model endpoint you configured** | The pictures. The traffic log shows their size instead of their content | Don't add pictures / `glazecode.agent.look` |
+| The AI needs the documentation of a package that isn't installed, **only if you turned this on** | `registry.npmjs.org` or `pypi.org` | The package's name | `glazecode.docs.online` (off by default) |
 | A few seconds after every start, then every 6 hours | `api.github.com/repos/<this repo>/releases/latest` | A plain GET, no identifiers | `glazecode.update.checkAutomatically: false` |
 | You click **Update and restart** | `github.com` release assets of this repo | Downloads the version for your system + `SHA256SUMS.txt` | Don't click it |
 
@@ -45,6 +47,10 @@ The same goes for the **ChatGPT sign-in**: its tokens live only in the Credentia
 - **Commands:** for npm projects the AI creates (for example Vite + React), Glazecode runs `npm install` and `npm run dev` in a visible terminal tab. `npm install` downloads the packages listed in the project's `package.json` from the npm registry. Turn this off with `glazecode.agent.autoRun`. The Run button and `/run` start the project's program with its language's usual command (`python main.py`, `cargo run` and so on).
 - **Commands the AI writes** (tests, installing a package, git) are shown in the chat and run only after you click **Run** on each one, in the project folder, with their output shown as they run. Commands marked *careful* (deleting folders, force-pushing, piping a download into a shell and similar) always wait for a click. You can let commands you trust run without asking with `glazecode.agent.allowedCommands` (for example `npm test`), or turn the feature off with `glazecode.agent.commands`. In Restricted Mode no command runs.
 - **Preview:** a small web server bound to `127.0.0.1` (not reachable from other machines) serves the project folder to the preview panel.
+- **Looking at pages:** when a page is finished, Glazecode opens it from `127.0.0.1` in the browser that is already on your PC, without a window and with an empty profile (no sign-ins, no history), to take two pictures. Like the preview, the page can load what it links to. Turn it off with `glazecode.agent.look`.
+- **Starting programs after a change:** when a project has no tests, Glazecode offers to start the program to see if it works. That waits for your click like every other command. A server runs in a temporary copy of the project and gets a few test requests from your own PC (`127.0.0.1`), nothing leaves it. Examples written in your request are tried in such a copy too.
+- **Restore points:** before a request changes a file, the old version is copied to Glazecode's local storage (the last 30 requests per project), so `/restore` can bring it back.
+- **Project memory:** short notes in `.glazecode/memory.md` inside the project. The chat shows every note the AI adds. Anything that looks like a password or key is left out.
 - **Chat history** is kept in Glazecode's local storage so a closed window can be continued. "New chat" clears it.
 
 ## How releases are made

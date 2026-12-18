@@ -139,12 +139,12 @@ const LANGS = [
   },
   {
     id: 'node', name: 'Node.js', ext: ['js', 'mjs', 'cjs', 'ts'], markers: [],
-    ask: /\bnode\.?js\b|\bnodejs\b|\bnode\s+(?:script|app|server|cli|program|backend|api|tool)\b|\bexpress(?:\.js)?\s+(?:server|app|api|backend)\b|\bdiscord\.js\b|\bnpm (?:package|cli)\b/i,
+    ask: /\bnode\.?js\b|\bnodejs\b|\b(?:plain|pure|vanilla|in|with)\s+node\b(?!\s+modules)|\bnode\s+(?:script|app|server|cli|program|backend|api|tool)\b|\bexpress(?:\.js)?\s+(?:server|app|api|backend)\b|\bdiscord\.js\b|\bnpm (?:package|cli)\b/i,
     tools: [['node']], version: ['-v'], ok: /^v\d+/,
     install: 'https://nodejs.org/',
     rules: [
       'Node.js project that runs outside the browser: package.json with "type": "module", a "start" script (for example "node index.js") and every package it imports under "dependencies". Glazecode runs npm install itself; never tell the user to run npm commands.',
-      'The program starts in index.js. A web server (Express) listens on 127.0.0.1 with a fixed port and logs the address; Glazecode opens it in the preview. Read input with node:readline/promises.',
+      'The program starts in index.js. A web server (Express, or node:http when no packages are wanted) listens on 127.0.0.1 with a fixed port and logs the address; Glazecode opens it in the preview. A command such as "node index.js add milk" gets its words from process.argv.slice(2), does one thing and ends; what has to last is kept in a file. Only a program that asks questions while it runs uses node:readline/promises.',
       'TypeScript only if asked: then "start": "tsx src/index.ts" with tsx and typescript in devDependencies.',
     ],
     prepare({ root }) {
@@ -334,7 +334,11 @@ for (const l of LANGS) if (l.word) l.near = near(l.word);
 
 /** A project in a language Glazecode has no entry for: the model follows what is already there. */
 const OTHER = {
-  id: 'other', name: 'the project\'s language', ext: [], markers: [], tools: [],
+  id: 'other', name: 'the project\'s language', ext: ['js', 'cjs', 'mjs'], markers: [],
+  // only for plain scripts among the changed files: anything with imports or JSX may go through a build step first
+  tools: [['node']], version: ['-v'], ok: /^v\d+/,
+  checkEach: (f, tool, root) => (/\.[cm]?js$/.test(f) && !/^\s*(?:import|export)\b|<\/?[A-Za-z][\w.]*[^<>]*>\s*[);]?\s*$/m.test(read(root, f)) ? [...tool, '--check', f] : null),
+  parse: (out, root) => byId('node').parse(out, root),
   rules: ['Existing project: keep its language, folder layout, build files, naming and code style. Change only what the request needs, and read the files that are listed but not shown before changing code that depends on them.'],
 };
 
@@ -370,6 +374,10 @@ function fromFiles(list) {
     if (l) count.set(l, (count.get(l) || 0) + 1);
   }
   const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
+  // a bigger JavaScript project that is no website itself, even with a few pages or build scripts in it: an extension, a tool, a monorepo
+  const js = names.filter((f) => /\.(m|c)?js$|\.ts$/i.test(f)).length;
+  const site = names.some((f) => /^(?:(?:public|src|app|www)\/)?index\.html?$|\.(jsx|tsx|vue|svelte|astro)$|(^|\/)(vite|next|nuxt|astro|svelte|webpack)\.config\./i.test(f));
+  if (pkg && js >= 8 && !site && (!top || js > top[1])) return web ? OTHER : byId('node');
   if (top && !(web && top[1] < 2)) return top[0];
   // a node program: JavaScript and a package.json, but nothing for a browser
   if (pkg && !web && names.some((f) => /\.(m|c)?js$|\.ts$/.test(f))) return byId('node');
@@ -399,17 +407,24 @@ function rules(lang, has = !!tool(lang)) {
   if (!lang) return '';
   return [
     ...lang.rules,
-    !lang.tools.length || (lang.engine && !lang.run) ? '' : has
+    lang.id === 'other' || !lang.tools.length || (lang.engine && !lang.run) ? '' : has
       ? `${lang.name} is installed on this PC: Glazecode checks every change with the compiler and the user starts the program with the Run button. Never tell the user to install or run anything.`
       : `${lang.name} is not installed on this PC, so the code can't be checked or run here yet. Write it anyway, complete and correct.`,
     lang.engine || lang.id === 'other' ? '' : 'Write a short README.md for anything bigger than one file: what it does and how to use it.',
   ].filter(Boolean).join('\n');
 }
 
+/** How a new program gets tests without installing anything; proof.js runs them. */
+const TESTS = {
+  python: 'with unittest, in test_main.py',
+  node: 'with node:test, in test.js, and "test": "node --test" in package.json',
+  go: 'in main_test.go',
+  rust: 'in a #[cfg(test)] module',
+};
 /** What the planner is told: the language, the kind of program, and what step 1 sets up. */
 function planNote(lang) {
   const first = lang.rules[0].split(/(?<=\.) /)[0];
-  return `The project is written in ${lang.name}. Step 1 sets up the skeleton: ${first} Build exactly the kind of program the request asks for (a command-line app stays a command-line app, no web server or window unless asked). Use 2 to 4 steps: each step adds a whole feature, not one function.`;
+  return `The project is written in ${lang.name}. Step 1 sets up the skeleton: ${first} Build exactly the kind of program the request asks for (a command-line app stays a command-line app, no web server or window unless asked). Use 2 to 4 steps: each step adds a whole feature, not one function.${TESTS[lang.id] ? ` The last step also writes a few automatic tests for the important parts (${TESTS[lang.id]}), without needing input or a window.` : ''}`;
 }
 
 /** Compiler output as "file:line message" errors. */
@@ -529,7 +544,7 @@ async function checkProject(root, lang, list) {
     failed = r.code !== 0;
   } else {
     for (const f of files.slice(0, 60)) {
-      const c = lang.checkEach(f, t);
+      const c = lang.checkEach(f, t, root);
       if (!c) continue;
       const r = await capture(c, root, { env: lang.env, timeout: 30000 });
       if (r.code && r.code !== 'timeout') { out += `${r.output}\n`; failed = true; last = c; }

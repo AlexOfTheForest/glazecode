@@ -24,12 +24,18 @@
         auto: 'New websites, apps and long requests get a short plan first, then are built one small step at a time. Small requests are answered directly.',
         always: 'Every request gets a plan first, then is built step by step.',
         off: 'Every request is answered in one go.' } },
+      { key: 'agent.askFirst', label: 'Ask when a request is unclear', desc: 'The AI may ask up to 3 short questions before it starts, only when a wrong guess would waste the work.', type: 'toggle' },
+      { key: 'deepThinking', label: 'Deep thinking', desc: 'The AI thinks longer before it answers: better for hard problems, slower for small ones. /think in the chat does the same.', type: 'toggle' },
+      { key: 'agent.look', label: 'Look at finished pages', desc: 'Open a finished page in the browser on this PC, show how it looks, and repair what is broken. A model that can see gets the pictures too.', type: 'toggle' },
+      { key: 'memory.enabled', label: 'Remember things about a project', desc: 'The AI keeps short notes in .glazecode/memory.md inside the project. You can read and change them.', type: 'toggle' },
+      { key: 'docs.online', label: 'Look up package documentation online', desc: 'For packages that are not installed yet, from npm or PyPI. Only the package name is sent.', type: 'toggle' },
       { key: 'agent.autoPreview', label: 'Show the preview automatically', desc: 'Open the live preview as soon as the first page is written.', type: 'toggle' },
       { key: 'agent.autoRun', label: 'Run npm and the dev server', desc: 'Glazecode runs only npm install and npm run dev, in a terminal you can see. Never in Restricted Mode.', type: 'toggle' },
       { key: 'agent.autoContinue', label: 'Continue cut-off answers', desc: 'When the connection drops or the answer hits the length limit, carry on where it stopped.', type: 'toggle' },
       { key: 'agent.autoRepair', label: 'Repair errors automatically', desc: 'After building, check the editor, the browser console and the dev server, and let the AI fix what it finds (up to 3 times).', type: 'toggle' },
       { key: 'agent.creditLink', label: 'Credit Glazecode in the footer', desc: 'Add a small "Made with Glazecode" link to the footer of websites the Agent builds. It helps other people find Glazecode. You can also delete the line from the footer yourself.', type: 'toggle' },
-      { key: 'maxContextChars', label: 'Project context', desc: 'How much of your project the AI sees with each message. More context is slower on small models.', type: 'range', min: 4000, max: 120000, step: 2000, fmt: (v) => `${Math.round(v / 1000)}k chars` },
+      { key: 'fitContext', label: 'Fit the project to the model', desc: 'Send as much of your project as the model can read at once, when its server says how much that is.', type: 'toggle' },
+      { key: 'maxContextChars', label: 'Project context', desc: 'How much of your project the AI sees with each message, for models that don\'t say how much they can read. More is slower on small models.', type: 'range', min: 4000, max: 120000, step: 2000, fmt: (v) => `${Math.round(v / 1000)}k chars` },
     ] },
     { id: 'complete', title: 'Autocomplete', icon: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h6M3 11.5h3.5"/><path d="M11 9.5v4"/></svg>', rows: [
       { key: 'autocomplete.enabled', label: 'Suggest code while typing', desc: 'Grey inline suggestions; press Tab to accept.', type: 'toggle' },
@@ -203,7 +209,7 @@
     const el = document.createElement('div');
     if (row.kind === 'status') {
       el.className = 'row status';
-      el.innerHTML = `<div class="st-main"><span class="dot"></span><div><div class="st-model" id="stModel"></div><div class="st-host" id="stHost"></div></div></div>
+      el.innerHTML = `<div class="st-main"><span class="dot"></span><div><div class="st-model" id="stModel"></div><div class="st-host" id="stHost"></div><div class="st-note" id="stNote"></div></div></div>
         <div class="btns"><button class="btn primary" data-test>Test connection</button><button class="btn" data-cmd="glazecode.configureModel">Change model…</button><button class="btn" data-cmd="glazecode.setApiKey" id="keyBtn">Set API key…</button></div>
         <div class="test" id="testOut"></div>`;
       return el;
@@ -295,6 +301,11 @@
     try { host = new URL(v.baseUrl).host; } catch { /* keep */ }
     $('#stModel').textContent = v.chatModel || 'no model chosen yet';
     $('#stModel').classList.toggle('none', !v.chatModel);
+    // what to expect from this model, said honestly
+    const note = $('#stNote');
+    note.textContent = '';
+    for (const line of state.honest || []) { const d = document.createElement('div'); d.textContent = line; note.appendChild(d); }
+    note.hidden = !(state.honest || []).length;
     const plan = v.apiType === 'chatgpt' || v.apiType === 'copilot';
     $('#stHost').textContent = plan ? `${v.apiType === 'copilot' ? 'GitHub Copilot' : 'ChatGPT plan'} · no API key needed` : `${host || 'no server'} · ${state.hasKey ? 'API key stored securely' : 'no API key'}`;
     $('#keyBtn').textContent = plan ? 'Sign in again…' : state.hasKey ? 'Change API key…' : 'Set API key…';

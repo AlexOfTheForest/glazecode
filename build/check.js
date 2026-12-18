@@ -718,6 +718,14 @@ const server = http.createServer((req, res) => {
           const d = docs.get(path.join(sdir, 'a.js'));
           !d.isDirty && fs.readFileSync(path.join(sdir, 'a.js'), 'utf8') === 'const a = 2;\n' && d.text === 'const a = 2;\n'
             ? ok('agent: a finished file stays saved while the answer goes on, and a newer copy of it is saved too') : bad(`agent stream: ${JSON.stringify({ dirty: d.isDirty, text: d.text, disk: fs.readFileSync(path.join(sdir, 'a.js'), 'utf8') })}`);
+          // a block written wrong must not leave ======= or >>>>>>> REPLACE in the file
+          fs.writeFileSync(path.join(sdir, 'm.js'), 'one\ntwo\n');
+          const mr = new A.AgentRun({ getRoot: async () => sdir, post: () => {} });
+          const wrong = 'x\n```edit m.js\n<<<<<<< SEARCH\none\n>>>>>>> REPLACE\n=======\none\nthree\n>>>>>>> REPLACE\n```\n';
+          mr.update(wrong); await pause();
+          await mr.finish(wrong);
+          const mText = docs.has(path.join(sdir, 'm.js')) ? docs.get(path.join(sdir, 'm.js')).text : fs.readFileSync(path.join(sdir, 'm.js'), 'utf8');
+          expect(!/^(?:={7}|>{7} REPLACE|<{7} SEARCH)\s*$/m.test(mText), 'agent: a wrong edit block never leaves its marker lines in the file');
         }
         cr.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'READ a' }, { role: 'user', content: 'a', kind: 'lookup' }, { role: 'assistant', content: 'READ b' }, { role: 'user', content: 'b', kind: 'lookup' });
         expect(cr.lookupsInARow() === 2, 'files: READ and SEARCH rounds are counted from the user\'s last message');
@@ -1073,6 +1081,13 @@ const server = http.createServer((req, res) => {
       const stuck = `Here it is:\n\`\`\`js\nconst re = /^usage: ${' .+? [-a-z]+'.repeat(400)}`;
       const map = `level = [\n${'  [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\n'.repeat(80)}]`;
       const cutAt = F.loopStart(stuck);
+      const notes = ['uses fs to read and write the file', 'uses path to handle all the paths', 'checks the input of the done command', 'logs the address when it starts up'].map((l) => `- The program ${l}.\n`).join('');
+      const listed = `Done.\n\`\`\`js a.js\nrun();\n\`\`\`\n${notes.repeat(6)}- The pro`;
+      const listAt = F.loopStart(listed);
+      const open = F.untilLoop('Done.\n```js a.js\nrun();\n```\n```remember\n- a fact');
+      const loopsOk = listAt > 0 && listAt < 40 + notes.length && listed.slice(0, listAt).endsWith('starts up.\n') && F.loopStart(notes.repeat(2)) === -1
+        && open.whole && !/remember/.test(open.text) && !F.untilLoop('```js a.js\nrun(').whole && F.endlessNotes(`x\n\`\`\`remember\n${notes.repeat(3)}`) === 2 && F.endlessNotes('```remember\n- one\n```') === -1;
+      loopsOk ? ok('answers: a list that starts over and over is a loop too, and files written before it count') : bad(`loop of lines: ${listAt} ${JSON.stringify(open)}`);
       cutAt > 0 && cutAt < 80 && F.loopStart(map) === -1 && F.loopStart('short') === -1
         ? ok('answers: a model stuck repeating itself is stopped where the loop starts; a long tile map is not a loop') : bad(`loop: ${cutAt} ${F.loopStart(map)}`);
     }
@@ -1672,6 +1687,500 @@ const server = http.createServer((req, res) => {
     }
   }
 
+  await checkAgentWork();
+  await checkSmartWork();
+
   console.log(failed ? `\n${failed} problem(s) found` : '\nAll checks passed');
   process.exit(failed ? 1 : 0);
 })();
+
+// ---------- small edits, plans for existing projects, and proof by the project's own tests ----------
+async function checkAgentWork() {
+  console.log('Agent in an existing project');
+  const os = require('os');
+  const E = require(path.join(ai, 'src', 'edits.js'));
+  const F = require(path.join(ai, 'src', 'files.js'));
+  const P = require(path.join(ai, 'src', 'plan.js'));
+  const L = require(path.join(ai, 'src', 'langs.js'));
+  const proof = require(path.join(ai, 'src', 'proof.js'));
+  const expect = (yes, m) => (yes ? ok(m) : bad(m));
+  const change = (s, r) => `<<<<<<< SEARCH\n${s}\n=======\n${r}\n>>>>>>> REPLACE`;
+  const code = 'function a() {\n    if (x) {\n        go();\n    }\n}\n\nfunction b() {\n    go();\n}\n';
+  const run = (s, r, text = code) => E.apply(text, E.hunks(change(s, r)));
+  const shifted = run('if (x) {\n    go();\n}', 'if (y) {\n    run();\n}');
+  const twice = run('go();', 'no();');
+  const missing = run('function b() {\n    nope();\n}', 'x');
+  const crlf = run('function b() {', 'function c() {', code.replace(/\n/g, '\r\n'));
+  const numbered = run('    7  function b() {\n    8      go();', '    7  function b() {\n    8      $& went();');
+  expect(shifted.text.includes('    if (y) {\n        run();\n    }'), 'edits: lines copied with other indentation still fit, and the new ones are moved over');
+  expect(twice.failed.length === 1 && /2 times/.test(twice.failed[0].why) && twice.text === code, 'edits: lines that fit two places change nothing');
+  expect(missing.text === code && /function b/.test(missing.failed[0].near) && /7  function b/.test(E.explain([{ path: 'a.js', ...missing.failed[0] }])), 'edits: lines that are not there change nothing, and the model is shown what is');
+  expect(crlf.text.includes('function c() {\r\n') && !/[^\r]\n/.test(crlf.text), 'edits: Windows line endings stay');
+  expect(numbered.text.includes('function b() {\n    $& went();'), 'edits: copied line numbers are not taken for code');
+  const inside = E.apply("exports.greet = (n) => 'hi ' + n;\nconst b = 1; // one\n", E.hunks(`${change("(n) => 'hi ' + n", "(n) => 'yo ' + n")}\n${change('const b = 1;', 'const b = 1; // one')}`));
+  expect(inside.text === "exports.greet = (n) => 'yo ' + n;\nconst b = 1; // one\n" && !inside.failed.length, 'edits: a part of one line is enough when it is there only once');
+  expect(E.append('a\nconst longer = 1;\nb();\n', 'const longer = 1;\nb();\nc();') === 'a\nconst longer = 1;\nb();\nc();', 'edits: going on with a cut-off file drops the lines that were repeated');
+  const md = `Hi.\n\`\`\`edit README.md\n${change('```bash\nold\n```', '```bash\nnew\n```')}\n\`\`\`\nbye`;
+  expect(!/SEARCH|old/.test(F.withoutWrittenFiles(md)) && /bye/.test(F.withoutWrittenFiles(md)) && !F.extractFiles(md).length, 'edits: an edit is never mistaken for a whole file, and older ones leave the context');
+
+  const steps = P.parseSteps('1. Add pow() to src/calc.js | done when: pow(2, 3) is 8\n2. **Test it**\n   Done when: npm test passes');
+  expect(steps.length === 2 && steps[0].check === 'pow(2, 3) is 8' && steps[1].text === 'Test it' && steps[1].check === 'npm test passes' && /It is done when: pow/.test(P.stepPrompt('x', ['a', 'b'], 0, steps[0].check)), 'plan: steps carry how to see that they are done');
+  const big = ['add user accounts with login, a database and password reset', 'add a light theme to the app', 'add multiplayer to the game'];
+  const small = ['fix the header on the page', 'make the header blue please', 'add a comma after the name'];
+  expect(big.every((t) => P.needsPlan(t, { projectFiles: 12 })) && !small.some((t) => P.needsPlan(t, { projectFiles: 12 })), 'plan: big changes to an existing project are planned, small ones are not');
+  const programs = ['build a page replacement simulator', 'build a crm for my shop', 'make a chess engine', 'make a game store inventory tool'];
+  expect(!programs.some((t) => P.isWebsite(t)) && P.isWebsite('a website for my plugin shop') && P.isWebsite('i want a dog shop') && /First decide what kind of project/.test(F.fileRules(true)), 'plan: a simulator, engine or crm is no website, and the model decides what a project needs');
+
+  const own = F.listProject(root, 300);
+  expect((L.fromFiles(own) || {}).id === 'other' && (proof.command(root, own) || {}).cmd === 'npm run check', 'projects: Glazecode knows its own code is no website, and finds its self-test');
+  const shown = F.projectSnapshot(root, 26000, null, 'fix the updater so it retries a failed download').text;
+  expect(/ai\/src\/updater\.js has \d+ lines|```js ai\/src\/updater\.js/.test(shown), 'projects: "the updater" brings updater.js along');
+
+  // the whole way, with the real chat engine and a scripted model: read, plan, a wrong edit, a cut-off file, a failing test, the fix
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-work-'));
+  const f = '```';
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "calc", "scripts": { "test": "node test.js" } }\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Calc\n');
+  fs.writeFileSync(path.join(dir, 'src', 'calc.js'), 'const add = (a, b) => a + b;\n\nmodule.exports = { add };\n');
+  fs.writeFileSync(path.join(dir, 'test.js'), "const c = require('./src/calc');\nif (c.add(1, 2) !== 3) throw new Error('add');\n");
+  const table = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `  ${from + i}: 'number ${from + i}',`).join('\n');
+  const answers = [
+    'READ src/calc.js',
+    '1. Add pow() to src/calc.js | done when: pow(2, 3) is 8\n2. Add the names table and test both | done when: npm test passes',
+    `Adding pow.\n${f}edit src/calc.js\n${change('function add() {}', 'x')}\n${f}`,
+    `Again.\n${f}edit src/calc.js\n${change('module.exports = { add };', 'const pow = (a, b) => a * b;\n\nmodule.exports = { add, pow };')}\n${f}`,
+    { text: `The table.\n${f}js src/names.js\nmodule.exports = {\n${table(1, 60)}\n  61: 'num`, cut: true },
+    `${f}append src/names.js\n  60: 'number 60',\n${table(61, 80)}\n};\n${f}\n${f}edit test.js\n${change("if (c.add(1, 2) !== 3) throw new Error('add');", "if (c.add(1, 2) !== 3) throw new Error('add');\nif (c.pow(2, 3) !== 8) throw new Error('pow');\nif (require('./src/names')[80] !== 'number 80') throw new Error('names');")}\n${f}`,
+    `pow multiplied.\n${f}edit src/calc.js\n${change('a * b', 'a ** b')}\n${f}`,
+    `pow multiplied.\n${f}edit src/calc.js\n${change('const pow = (a, b) => a * b;', 'const pow = (a, b) => a ** b;')}\n${f}`,
+  ];
+  const file = path.join(os.tmpdir(), `${path.basename(dir)}.json`);
+  fs.writeFileSync(file, JSON.stringify(answers));
+  const r = await new Promise((res) => require('child_process').execFile(process.execPath, [path.join(__dirname, 'agent-run.js'), dir, 'add a pow command, a table with the names of numbers and tests', '--script', file], { timeout: 90000 }, (e, out, err) => res({ code: e ? e.code || 1 : 0, out: `${out}${err}` })));
+  const calc = fs.readFileSync(path.join(dir, 'src', 'calc.js'), 'utf8');
+  const names = fs.existsSync(path.join(dir, 'src', 'names.js')) ? fs.readFileSync(path.join(dir, 'src', 'names.js'), 'utf8') : '';
+  r.code === 0 && /did not fit src\/calc\.js/.test(r.out) && /npm test \(exit code 1\)/.test(r.out) && /It works: npm test passed/.test(r.out) && /plan done/.test(r.out)
+    && calc.includes('a ** b') && calc.includes('const add = (a, b) => a + b;') && (names.match(/number 60/g) || []).length === 1 && names.trimEnd().endsWith('};')
+    ? ok('agent: reads, plans, repairs a wrong edit, goes on with a cut-off file, sees the test fail, fixes the cause and proves it') : bad(`agent work:\n${r.out}\n${calc}\n${names.slice(-300)}`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(file, { force: true });
+}
+
+/** Understanding a weak request, package documentation, memory, pictures, restore points and looking at the result. */
+async function checkSmartWork() {
+  console.log('Understanding, knowledge and proof');
+  const os = require('os');
+  const cp = require('child_process');
+  const src = (f) => require(path.join(ai, 'src', f));
+  const expect = (yes, m) => (yes ? ok(m) : bad(m));
+  const P = src('plan.js');
+  const M = src('modelinfo.js');
+  const D = src('docs.js');
+  const R = src('restore.js');
+  const mem = src('memory.js');
+  const proof = src('proof.js');
+  const pr = src('providers.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-smart-'));
+  const put = (dir, f, t) => { const p = path.join(tmp, dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t); };
+
+  const weak = ['make it better', 'it doesnt work', 'pls fix it', 'make this look nicer', 'urob to krajšie'];
+  expect(weak.every((t) => P.needsPlan(t, { projectFiles: 9 })) && !['fix the header on the page', 'fix it in src/a.js', 'why is it broken?'].some((t) => P.needsPlan(t, { projectFiles: 9 })) && P.needsPlan('make a game', { projectFiles: 0 }), 'brief: a weak request is thought about first, a clear one is just done');
+  const b = P.splitBrief('**Brief:**\n- A todo app for one person\n- Keeps its list after a restart\n\nSteps:\n1. Make the list | done when: an item shows\n2. Save it');
+  expect(b.brief.length === 2 && P.parseSteps(b.rest).length === 2 && P.splitBrief('1. a step\n2. more').brief.length === 0 && P.parseSteps(P.splitBrief('1. one thing\n2. more things').rest).length === 2, 'brief: what was understood is kept apart from the steps');
+  const q = P.parseAsk('ASK Who is it for? | only me | customers');
+  expect(q.length === 1 && q[0].options[1] === 'customers' && !P.parseAsk('Do not ask him.').length && /ASK/.test(P.understand(true)) && !/ASK/.test(P.understand(false)), 'brief: the AI can ask first, and not twice');
+
+  M.forget();
+  M.learn('http://x/v1', { id: 'big', context_length: 64000, architecture: { input_modalities: ['text', 'image'] } });
+  M.learn('http://x/v1', { id: 'small', max_model_len: 8192 });
+  const fits = M.room('http://x/v1', 'big') > M.room('http://x/v1', 'small') * 4 && M.room('http://x/v1', 'small') < 8192 * 3;
+  const before = M.room('http://x/v1', 'big');
+  expect(fits && M.of('http://x/v1', 'big').sees === true && M.shrink('http://x/v1', 'big') && M.room('http://x/v1', 'big') < before && M.tooLong({ status: 400, message: "This model's maximum context length is 8192 tokens" }) && !M.tooLong({ status: 400, message: 'bad json' }), 'context: as much of the project as the model can read, and less after "too long"');
+  M.forget();
+
+  const pic = 'data:image/png;base64,iVBORw0KGgo=';
+  const said = [{ role: 'user', content: 'look', images: [pic] }];
+  expect(pr.wire('openai', said)[0].content[1].image_url.url === pic && pr.wire('anthropic', said)[0].content[0].source.data === 'iVBORw0KGgo=' && pr.wire('chatgpt', said)[0].content[1].type === 'input_image' && pr.wire('openai', [{ role: 'user', content: 'x' }])[0].content === 'x', 'pictures: each kind of server gets them its own way');
+
+  put('docs', 'package.json', '{ "dependencies": { "dates": "^2" } }');
+  put('docs', 'node_modules/dates/package.json', '{ "version": "2.4.1", "types": "index.d.ts" }');
+  put('docs', 'node_modules/dates/index.d.ts', '/** Adds days to a date. */\nexport declare function addDays(\n  date: Date,\n  amount: number,\n): Date;\nexport declare function format(d: Date): string;\n');
+  put('docs', 'node_modules/dates/README.md', '# dates\n\n## addDays\nGive it a date.\n\n## format\nMakes text.\n');
+  const dd = path.join(tmp, 'docs');
+  const found = D.find(dd, 'dates', 'addDays');
+  expect(/dates 2\.4\.1/.test(found) && /amount: number/.test(found) && /Give it a date/.test(found) && !/Makes text/.test(found) && /dates 2\.4\.1/.test(D.prompt(dd)) && D.find(dd, '../..', 'x') === '', 'docs: what the installed version says about a topic');
+  expect(/addDays/.test(D.forErrors(dd, ["The requested module '/node_modules/.vite/deps/dates.js?v=1' does not provide an export named 'addDay'"])), 'docs: an invented import brings what the package really has');
+  const nothing = await D.lookUp(dd, [{ type: 'docs', what: 'left-pad pad' }], 5000, false);
+  expect(/isn't installed/.test(nothing.text), 'docs: nothing is looked up online unless that is turned on');
+
+  const told = mem.parse('Done.\n```remember\n- Prices are always in euro\n- api_key = abc123\n```');
+  const added = mem.add(dd, told);
+  expect(added.length === 1 && !mem.add(dd, ['prices are always in Euro.']).length && /Prices are always in euro/.test(mem.prompt(dd)), 'memory: facts are kept once, keys never');
+
+  R.init(path.join(tmp, 'store'));
+  const rp = path.join(tmp, 'rp');
+  put('rp', 'a.txt', 'one');
+  const first = R.begin(rp, 'first');
+  R.keep(first, 'a.txt'); put('rp', 'a.txt', 'two');
+  const second = R.begin(rp, 'second');
+  R.keep(second, 'a.txt'); R.keep(second, 'new.txt'); put('rp', 'a.txt', 'three'); put('rp', 'new.txt', 'x');
+  R.keep(second, 'a.txt');
+  const t1 = R.target(rp, first.id);
+  const t2 = R.target(rp, second.id);
+  expect(R.list(rp).map((p) => p.text).join() === 'second,first' && t1.get('a.txt').toString() === 'one' && t1.get('new.txt') === null && t2.get('a.txt').toString() === 'two', 'restore points: on disk, newest first, each one knows how every file was');
+
+  expect(proof.started({ code: null, timedOut: true, out: '' }) && proof.started({ code: 1, out: 'EOFError: EOF when reading a line' }) && !proof.started({ code: 1, out: 'TypeError: x is not a function' }) && !proof.started({ skipped: true }), 'proof: a program that keeps running or waits for input has started, a crash has not');
+
+  // the whole way: a weak request, a question, the better request, an error only a browser sees, pictures, memory
+  const f = '```';
+  const change = (a, c) => `<<<<<<< SEARCH\n${a}\n=======\n${c}\n>>>>>>> REPLACE`;
+  const runIt = (dir, request, script, extra = []) => {
+    const file = path.join(tmp, `${dir}.json`);
+    const asked = path.join(tmp, `${dir}.asked.json`);
+    fs.writeFileSync(file, JSON.stringify(script));
+    return new Promise((res) => cp.execFile(process.execPath, [path.join(__dirname, 'agent-run.js'), path.join(tmp, dir), request, '--script', file, ...extra], { timeout: 120000, env: { ...process.env, GLAZECODE_ASKED: asked } }, (e, out, err) => res({ code: e ? e.code || 1 : 0, out: `${out}${err}`, asked: fs.existsSync(asked) ? JSON.parse(fs.readFileSync(asked, 'utf8')) : [] })));
+  };
+  put('page', 'index.html', '<!doctype html><html lang="en"><head><title>Score</title><link rel="stylesheet" href="style.css"></head><body>\n<h1>Score</h1>\n</body></html>\n');
+  put('page', 'style.css', 'h1 { color: #333; }\n');
+  put('page', 'README.md', '# Score\n');
+  const r = await runIt('page', 'make it better', { model: { context_length: 32000, architecture: { input_modalities: ['text', 'image'] } }, answers: [
+    'ASK Who will use it? | my friends | customers',
+    'Brief:\n- A score page for friends\n- It shows the points\n\nSteps:\n1. Show the points | done when: 42 points are on the page',
+    `Now it shows the points.\n${f}edit index.html\n${change('<h1>Score</h1>', '<h1>Score</h1>\n<p id="p">…</p>\n<script>p.textContent = points() + " points";</script>')}\n${f}\n${f}remember\n- The page is for friends, so keep it playful\n${f}`,
+    `points was missing.\n${f}edit index.html\n${change('<script>p.', '<script>const points = () => 42; p.')}\n${f}`,
+    'The page looks fine.',
+  ] }, ['--look', '--shots', path.join(tmp, 'shots')]);
+  const body = (i) => JSON.stringify(r.asked[i] || '');
+  const page = fs.readFileSync(path.join(tmp, 'page', 'index.html'), 'utf8');
+  expect(/asks: Who will use it\?/.test(r.out) && /understood: A score page for friends/.test(r.out) && /my friends/.test(body(1)) && /A score page for friends/.test(body(2)), 'agent: "make it better" leads to a question, then to a better request');
+  expect(/Remembered for this project: The page is for friends/.test(r.out) && fs.existsSync(path.join(tmp, 'page', '.glazecode', 'memory.md')), 'agent: says what it remembers');
+  if (src('eyes.js').browser() && !/could not take a picture/.test(r.out)) {
+    expect(/points is not defined/.test(body(3)) && page.includes('const points = () => 42') && /image_url/.test(body(4)) && fs.existsSync(path.join(tmp, 'shots', 'phone.png')) && r.code === 0, `agent: opens the page, repairs an error only a browser sees, and shows the model how it looks${r.code ? `\n${r.out}` : ''}`);
+  } else ok('agent: no browser here to look at pages with (skipped)');
+
+  // a program without tests: documentation first, then a trial start that crashes, the fix, and proof that it starts
+  put('tool', 'package.json', '{ "name": "tool", "type": "commonjs" }');
+  put('tool', 'index.js', "const { greet } = require('./greet');\nconsole.log(greet('you'));\n");
+  put('tool', 'greet.js', "exports.greet = (n) => 'hi ' + n;\n");
+  put('tool', 'README.md', '# Tool\n');
+  const t = await runIt('tool', 'greet people in capital letters', [
+    `Capitals.\n${f}edit greet.js\n${change("(n) => 'hi ' + n", "(n) => ('hi ' + n).toUpper()")}\n${f}`,
+    `The method is called toUpperCase.\n${f}edit greet.js\n${change('toUpper()', 'toUpperCase()')}\n${f}`,
+  ], ['--undo']);
+  expect(fs.readFileSync(path.join(tmp, 'tool', 'greet.js'), 'utf8') === "exports.greet = (n) => 'hi ' + n;\n" && /Back to before "greet people/.test(t.out), 'agent: goes back to how the files were before the request');
+  expect(/toUpper is not a function/.test(JSON.stringify(t.asked[1] || '')) && /It starts: node index\.js/.test(t.out) && t.code === 0, `agent: without tests it starts the program, and repairs the crash${t.code ? `\n${t.out}` : ''}`);
+  // what a small model really wrote on the scoreboard, and what has to come of it
+  const A = src('agent.js');
+  const C = src('commands.js');
+  put('cd', 'sub/a.txt', 'x');
+  const inCd = path.join(tmp, 'cd');
+  const cds = (...l) => C.inFolder(l.map((cmd) => ({ cmd })), inCd).map((c) => c.cmd).join('; ');
+  expect(cds('cd cd', 'node a.js') === 'node a.js' && cds('cd sub', 'npm test', 'cd ..', 'npm run x') === 'cd sub && npm test; npm run x' && cds('cd ../..', 'ls') === 'ls', 'commands: a cd line counts for the ones after it, and one into the project itself is left out');
+  expect(A.wantedFiles('a todo list in Node.js, start file is index.js, keep them in todos.json, no app.js please', ['readme.md']).join() === 'index.js' && !A.wantedFiles('rename it in index.js', ['src/index.js']).length && A.inferPath({ info: '', content: 'cd x\nnode index', closed: true, before: 'Built in Node.js:' }) === '', 'agent: the files a request wants, and "Node.js" is none');
+  expect(P.precise('add it to src/cart.js') && P.precise('total() is wrong') && !P.precise('make me a nice shop in Node.js') && !P.parseAsk('ASK <question> | <answer>').length && P.parseSteps('1. Who will use it? \n2. Add a list\n3. Save it').length === 2, 'brief: a precise request is never answered with a question, and a question is no step');
+  put('shop', 'package.json', '{ "name": "shop", "scripts": { "test": "node test.js" } }\n');
+  put('shop', 'cart.js', "exports.total = (n) => n;\n");
+  put('shop', 'test.js', "const { total } = require('./cart');\nif (total(5000, {}) !== 5000) throw new Error('wrong total');\nif (total(100, { delivery: true }) !== 590) throw new Error('delivery is missing');\n");
+  const sh = await runIt('shop', 'put delivery(sum) into delivery.js: 490 cents, free from 5000 on. total() uses it', [
+    `New file.\n${f}edit delivery.js\n${change('// No content', 'exports.delivery = (sum) => (sum >= 5000 ? 0 : 490);')}\n${f}\n${f}edit package.json\n${change('"dependencies": {}', '"dependencies": {}')}\n${f}\n${f}edit cart.js\n${change('exports.total = (n) => n;', "const { delivery } = require('./delivery');\nexports.total = (n, o) => n + (o.delivery ? delivery(n) : 0);")}\n${f}`,
+  ]);
+  expect(sh.code === 0 && sh.asked.length === 1 && /npm test passed/.test(sh.out), 'agent: a new file written as a change is created, and a change of nothing is no mistake');
+  put('shop2', 'package.json', '{ "name": "shop", "scripts": { "test": "node test.js" } }\n');
+  put('shop2', 'prices.js', "exports.price = () => 5;\n");
+  put('shop2', 'test.js', "if (require('./prices').price() !== 5) throw new Error('no');\n");
+  const c2 = await runIt('shop2', 'put the names in catalog.js', [`Done.\n${f}edit catalog.js\nexports.names = [\n  'apple',\n];\n${f}`]);
+  expect(c2.code === 0 && /'apple'/.test(fs.existsSync(path.join(tmp, 'shop2', 'catalog.js')) ? fs.readFileSync(path.join(tmp, 'shop2', 'catalog.js'), 'utf8') : ''), 'agent: a complete new file in an edit block is created too');
+  put('play', 'notes.txt', 'x');
+  const pl = await runIt('play', 'make a tic tac toe game in node with index.js and game.js', [
+    'Brief:\n- A game\n\nSteps:\n1. Write the rules\n2. Write the winner\n3. Write the start file\n4. Test the game',
+    `${f}js game.js\nmodule.exports = { winner, best };\nfunction winner() {\n  return 'X';\n}\nfunction best() {\n  return 4;\n}\n${f}`,
+    `${f}js game.js\nmodule.exports = { winner, best };\nfunction winner() {\n  return 'O';\n}\n${f}\n${f}edit game.js\n${change('not there at all', 'x')}\n${f}`,
+    'I can not.\n${f}edit game.js\n'.replace('${f}', f) + `${change('not there at all', 'x')}\n${f}`,
+    `${f}edit game.js\n${change('not there at all', 'x')}\n${f}`,
+    `${f}js index.js\nconst g = require('./game');\nconsole.log(g.winner(), g.best());\n${f}`,
+  ]);
+  expect(/Kept best in game\.js/.test(pl.out) && /Going on/.test(pl.out) && fs.existsSync(path.join(tmp, 'play', 'index.js')) && cp.spawnSync(process.execPath, ['index.js'], { cwd: path.join(tmp, 'play'), encoding: 'utf8' }).stdout.trim() === 'O 4', `agent: a step that loses code or does not fit does not ruin the rest of the plan${pl.code === 0 ? '' : `\n${pl.out}`}`);
+  put('todo', 'notes.txt', 'x');
+  const td = await runIt('todo', 'make a todo list for the command line in node, start file is index.js', [
+    `${f}markdown README.md\n# Todo\nBuilt in Node.js.\n${f}\n${f}run\ncd todo\nnode index.js\n${f}`,
+    `${f}js index.js\nconsole.log('todo');\n${f}`,
+  ]);
+  expect(/index\.js is still missing/.test(td.out) && fs.existsSync(path.join(tmp, 'todo', 'index.js')) && !fs.existsSync(path.join(tmp, 'todo', 'Node.js')), 'agent: says plainly which file is still missing, before it runs anything');
+  put('circle', 'a.txt', 'x');
+  put('circle', 'fails.js', "console.error('it breaks'); process.exit(1);\n");
+  const round = `I try it.\n${f}run\nnode fails.js\n${f}`;
+  const c3 = await runIt('circle', 'start the thing for me please now', [round, round, round, round, round]);
+  expect(c3.asked.length === 3 && /same commands again with the same result/.test(c3.out), 'agent: the same commands with the same result are not run over and over');
+  const listOf = ['app.js'];
+  expect(proof.examples('"node app.js add milk" adds one and `node app.js list` shows them, not "node app.js rm <name>" or "node x.js go" or "node app.js a && del b"', listOf).join('; ') === 'node app.js add milk; node app.js list' && !proof.examples('start it with "node app.js"', listOf).length, 'proof: the examples in a request are found, without placeholders and shell tricks');
+  put('ex', 'notes.txt', 'x');
+  put('ex', 'node_modules/keep/index.js', 'x');
+  const exs = await runIt('ex', 'write app.js in node: "node app.js add milk" adds one, "node app.js list" shows them', [
+    `${f}js app.js\nrequire('readline').createInterface({ input: process.stdin }).on('line', () => {});\n${f}`,
+    `${f}js app.js\nconst fs = require('fs');\nconst [cmd, ...words] = process.argv.slice(2);\nconst list = fs.existsSync('list.json') ? JSON.parse(fs.readFileSync('list.json', 'utf8')) : [];\nif (cmd === 'add') { list.push(words.join(' ')); fs.writeFileSync('list.json', JSON.stringify(list)); console.log('Added.'); } else console.log(list.join(', '));\n${f}`,
+    'Both do what you asked for.',
+  ]);
+  const exAsked = exs.asked.map((a) => JSON.stringify(a));
+  expect(exAsked.length === 3 && /printed nothing at all/.test(exAsked[1]) && /node app\.js list\\nmilk/.test(exAsked[2]) && !fs.existsSync(path.join(tmp, 'ex', 'list.json')) && fs.existsSync(path.join(tmp, 'ex', 'node_modules', 'keep', 'index.js')), `agent: tries the examples from the request on a copy, and repairs what they show${exAsked.length === 3 ? '' : `\n${exs.out}`}`);
+  // which function calls which
+  const K = src('calls.js');
+  put('calls', 'src/time.js', "function ago(ms) {\n  return Math.round(ms / 3600000) + ' h ago';\n}\nmodule.exports = { ago };\n");
+  put('calls', 'src/list.js', "const { ago } = require('./time');\nfunction row(c) {\n  return c.title + ', ' + ago(c.ms);\n}\nmodule.exports = { row };\n");
+  put('calls', 'test.js', "const { ago } = require('./src/time');\nif (ago(3600000) !== '1 h ago') throw new Error('no');\n");
+  const kRoot = path.join(tmp, 'calls');
+  const kList = src('files.js').listProject(kRoot, 50);
+  const kAbout = K.about(kRoot, kList, 'a chat from 3 days ago says "72 h ago", it should say 3 days');
+  expect(/src\/time\.js:2/.test(kAbout) && /ago is in src\/time\.js:1/.test(kAbout) && /src\/list\.js:3 in row/.test(kAbout) && !K.about(kRoot, kList, 'make it nicer'), 'calls: a text from the screen leads to the function that makes it and to its callers');
+  expect(!K.broken(kRoot, kList, kList).length, 'calls: no false alarm when every import fits');
+  put('calls', 'src/time.js', "function since(ms) {\n  return ms + '';\n}\nmodule.exports = { since };\n");
+  expect(/src\/list\.js:1 takes ago from src\/time\.js/.test(K.broken(kRoot, kList, ['src/time.js']).join()) && !K.broken(kRoot, kList, ['README.md']).length, 'calls: a renamed function that others still use is found');
+  expect(!K.broken(path.join(__dirname, '..'), src('files.js').listProject(path.join(__dirname, '..'), 2000), src('files.js').listProject(path.join(__dirname, '..'), 2000)).length, "calls: no false alarm on Glazecode's own code");
+  // small models work in another way
+  const MI = src('modelinfo.js');
+  MI.learn('http://s/v1', { id: 'mystery', meta: { n_params: 3.4e9 } });
+  expect(MI.small('', 'qwen2.5-coder:3b') && MI.small('', 'gemma3n:e4b') && MI.small('http://s/v1', 'mystery') && !MI.small('', 'qwen3-coder:30b-a3b') && !MI.small('', 'gpt-5') && !MI.small('', 'qwen2.5-coder:32b-q4_K_M'), 'model: knows which models are small');
+  const FR = src('files.js').fileRules;
+  expect(/write the whole file again/.test(FR(true, null, true)) && !/write the whole file again/.test(FR(true)) && /<<<<<<< SEARCH/.test(FR(true, null, true)) && /Always the COMPLETE file/.test(FR(true, null, true)), 'files: a small model writes short files whole, others only what changes');
+  const clear = 'add delivery: src/delivery.js exports delivery(sum), and total() should include it, and add a test and a line in the README.md';
+  expect(P.needsPlan(clear, { projectFiles: 9 }) && !P.needsPlan(clear, { projectFiles: 9, small: true }) && P.needsPlan('make it better', { projectFiles: 9, small: true }) && !P.needsPlan('write app.js in node: "node app.js add milk" adds one, "node app.js list" shows them'), 'plan: a clear request needs no plan with a small model, nor one about a single file');
+  // a program that asks instead of reading its arguments, and a model that says it is fine
+  put('asks', 'notes.txt', 'x');
+  const asksProgram = `${f}js app.js\nconst rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });\nrl.question('Enter command: ', () => rl.close());\n${f}`;
+  const asks = await runIt('asks', 'write app.js in node: "node app.js add milk" adds one, "node app.js list" shows them', [
+    asksProgram, 'The program works as expected.',
+    `${f}js app.js\nconst fs = require('fs');\nconst [cmd, ...words] = process.argv.slice(2);\nif (cmd === 'add') { fs.appendFileSync('items.txt', words.join(' ') + '\\n'); console.log('Added ' + words.join(' ')); }\nelse console.log(fs.existsSync('items.txt') ? fs.readFileSync('items.txt', 'utf8') : 'Nothing here.');\n${f}`, 'Both are right.',
+  ]);
+  const asksSaid = asks.asked.map((a) => JSON.stringify(a));
+  expect(asksSaid.length === 4 && /All 2 commands printed only/.test(asksSaid[1]) && /do it in another way/.test(asksSaid[2]) && !/works as expected/.test(asksSaid[2]) && /Added milk/.test(asksSaid[3]), `agent: examples that all end at a question are a mistake, whatever the model says${asksSaid.length === 4 ? '' : `\n${asks.out}`}`);
+  // a failed test: fresh eyes, the test can be wrong too, and a hidden function is pointed out
+  put('slip', 'package.json', '{ "name": "slip", "scripts": { "test": "node test.js" } }');
+  put('slip', 'src/fee.js', 'function fee(sum) {\n  return 490;\n}\nmodule.exports = { fee };\n');
+  put('slip', 'src/cart.js', "const { fee } = require('./fee');\nfunction total(sum, fee) {\n  return sum + (fee ? fee : 0);\n}\nmodule.exports = { total };\n");
+  const slipsFound = K.slips(path.join(tmp, 'slip'), ['src/fee.js', 'src/cart.js', 'package.json']);
+  expect(slipsFound.length === 2 && /fee never uses "sum"/.test(slipsFound[0]) && /src\/cart\.js:2: the parameter "fee" of total/.test(slipsFound[1]), 'calls: a hidden function and an unused parameter are noticed');
+  put('slip', 'test.js', "require('assert').strictEqual(require('./src/cart').total(1), 1);\n");
+  const wrong = `${f}js test.js\nrequire('assert').strictEqual(require('./src/cart').total(1), 2);\n${f}`;
+  const slip = await runIt('slip', 'write a better test in test.js', [wrong, wrong, wrong, 'x']);
+  const slipSaid = slip.asked.map((a) => JSON.stringify(a));
+  expect(/a value it expects can be wrong too/.test(slipSaid[1]) && /has the same name as the imported/.test(JSON.stringify(slipsFound)) && /exactly the same error came back/.test(slipSaid[2]) && !/"assistant"/.test(slipSaid[2]), `agent: after the same mistake twice the model looks again without its old answer${slipSaid[2] ? '' : `\n${slip.out}`}`);
+  expect(/refuses this command/.test(proof.exampleFaults([{ cmd: 'node a.js add milk', code: 0, out: 'Invalid command.' }]).join()) && !proof.exampleFaults([{ cmd: 'node a.js add milk', code: 0, out: 'Added milk' }]).length, 'proof: "Invalid command" as the answer to an example is a mistake');
+  put('again', 'package.json', '{ "name": "again", "scripts": { "test": "node test.js" } }');
+  put('again', 'sum.js', 'module.exports = (a, b) => a;\n');
+  put('again', 'test.js', "require('assert').strictEqual(require('./sum')(1, 2), 3);\n");
+  const badSum = (n) => `${f}js sum.js\nmodule.exports = (a, b) => ${n};\n${f}\n${f}js junk.js\nmodule.exports = ${n};\n${f}`;
+  const over = await runIt('again', 'fix the sum in sum.js', [badSum(7), badSum(8), badSum(9), `${f}js sum.js\nmodule.exports = (a, b) => a + b;\n${f}`]);
+  const overSaid = JSON.stringify(over.asked[3] || '');
+  expect(over.asked.length === 4 && /has been removed/.test(overSaid) && /=> a;/.test(overSaid) && !/=> 9;/.test(overSaid) && !fs.existsSync(path.join(tmp, 'again', 'junk.js')) && /a \+ b/.test(fs.readFileSync(path.join(tmp, 'again', 'sum.js'), 'utf8')), `agent: after three failed checks it takes its work back and starts again${over.asked.length === 4 ? '' : `\n${over.out}`}`);
+  put('unused', 'a.js', "const { fee } = require('./fee');\nfunction total(sum, opts) {\n  return sum + opts;\n}\nmodule.exports = { total };\n");
+  put('unused', 'b.js', "const { fee } = require('./fee');\nconst n = fee(1);\nmodule.exports = { n };\n");
+  const un = K.slips(path.join(tmp, 'unused'), ['a.js', 'b.js'], "+ '50[object Object]'");
+  expect(un.length === 2 && /object was joined/.test(un[0]) && /a\.js takes "fee" from another file but never uses it/.test(un[1]), 'calls: an imported function nobody calls and an object used as a number are noticed');
+  // a server that starts but falls over at the first request
+  const asksFor = proof.server('GET /notes gives a list, POST /notes with {"text":"hi"} adds one, DELETE /notes/<id> removes it, GET /notes/<id> shows one', 'process.env.PORT; s.listen(1)');
+  expect(asksFor.asks.map((a) => a.method + a.url + a.body).join(' ') === 'GET/notes POST/notes{"text":"hi"} DELETE/notes/ GET/notes/' && !proof.server('GET /notes', 'print(1)'), 'proof: the addresses a request names are visited');
+  put('serve', 'notes.txt', 'x');
+  const srv = (x) => `${f}js server.js\nrequire('http').createServer((req, res) => { ${x} }).listen(process.env.PORT || 3000, '127.0.0.1');\n${f}`;
+  const served = await runIt('serve', 'a notes api in plain node: server.js listens on 127.0.0.1 and the port from process.env.PORT. GET /notes gives a json list', [srv('res.end(req.params.id);'), srv("res.end('[]');")]);
+  expect(served.asked.length === 2 && /GET \/notes -> no answer/.test(JSON.stringify(served.asked[1])) && /TypeError/.test(JSON.stringify(served.asked[1])) && /answered 1 request/.test(served.out), `agent: a server that crashes at the first request is found and repaired${(served.asked.length === 2 ? '' : `\n${served.out}`)}`);
+  // a change that changes nothing
+  put('noop', 'package.json', '{ "name": "noop" }');
+  put('noop', 'a.js', 'const n = 1;\n');
+  put('noop', 'b.js', 'const b = 1;\n');
+  const noop = await runIt('noop', 'set n to 2', [`${f}edit a.js\n${change('const n = 1;', 'const n = 1;')}\n${f}`, `${f}edit a.js\n${change('const n = 1;', 'const n = 2;')}\n${f}`]);
+  expect(/Your last answer changed nothing/.test(JSON.stringify(noop.asked[1] || '')) && /n = 2/.test(fs.readFileSync(path.join(tmp, 'noop', 'a.js'), 'utf8')), 'agent: a change with the same lines before and after is sent back');
+  // a page that loads a file nobody wrote, and a renamed file that stayed
+  put('refs', 'index.html', '<link rel="stylesheet" href="style.css">\n<script src="https://x.y/z.js"></script><script src="/src/main.jsx"></script><script src="script.js"></script>\n');
+  put('refs', 'style.css', 'a { color: red; }\n');
+  const refs = K.broken(path.join(tmp, 'refs'), ['index.html', 'style.css'], ['index.html']);
+  expect(refs.length === 1 && /index\.html:2 loads "script\.js"/.test(refs[0]) && P.oneFile('just one index.html no react') === 'index.html' && !P.oneFile('make a page'), 'calls: a page that loads a missing script is noticed');
+  put('old', 'src/prices.js', 'exports.p = 1;\n');
+  put('old', 'src/cart.js', "require('./catalog');\n");
+  put('old', 'src/catalog.js', 'exports.p = 1;\n');
+  const oRoot = path.join(tmp, 'old');
+  const oList = ['src/prices.js', 'src/cart.js', 'src/catalog.js'];
+  const left = K.leftOver(oRoot, oList, 'rename the file prices.js to catalog.js', ['src/catalog.js']);
+  put('old', 'src/cart.js', "require('./prices');\n");
+  expect(left.join() === 'src/prices.js' && !K.leftOver(oRoot, oList, 'rename the file prices.js to catalog.js', ['src/catalog.js']).length && !K.leftOver(oRoot, oList, 'copy prices.js to catalog.js', ['src/catalog.js']).length, 'calls: after a rename the old file goes, unless something still uses it');
+  put('told', 'notes.txt', 'x');
+  const called = await runIt('told', 'write app.js in node: "node app.js add milk" adds one, "node app.js list" shows them', [
+    `${f}js app.js\nconst [cmd, ...words] = process.argv.slice(2);\nif (cmd === 'add') { require('fs').appendFileSync('items.txt', words.join(' ') + '\\n'); console.log('Added ' + words.join(' ')); } else console.log(require('fs').existsSync('items.txt') ? require('fs').readFileSync('items.txt', 'utf8') : 'Nothing here.');\n${f}\n${f}run\nnode app.js\n${f}\n${f}run\nnode app.js list\n${f}`, 'Both are right.',
+  ]);
+  expect(called.asked.length === 2 && /words\] = process\.argv\.slice\(2\)/.test(JSON.stringify(called.asked[0].messages.slice(-1))) && /on a fresh copy/.test(JSON.stringify(called.asked[1])) && !proof.callNote('make app.js in node') && /sys\.argv/.test(proof.callNote('"python x.py add 1" adds')), `agent: a request that shows how the program is called says so to the model, and its examples run only once${called.asked.length === 2 ? '' : `\n${called.out}`}`);
+  // a rename needs no AI
+  const REN = src('rename.js');
+  put('ren', 'package.json', '{ "name": "ren", "scripts": { "test": "node test.js" } }');
+  put('ren', 'src/prices.js', "// price of one thing\nfunction price(id) {\n  return { a: 1 }[id];\n}\nconst all = (list) => list.map((x) => price(x.id));\nmodule.exports = { price, all };\n");
+  put('ren', 'src/cart.js', "const { price } = require('./prices');\nconst prices = require('./prices');\nconst item = { price: 5 };\nmodule.exports = () => price('a') + prices.price('a') + item.price;\n");
+  put('ren', 'src/other.js', "const price = 3;\nmodule.exports = price;\n");
+  put('ren', 'test.js', "require('assert').strictEqual(require('./src/cart')(), 7);\nrequire('assert').strictEqual(require('./src/prices').price('a'), 1);\n");
+  const ren = await runIt('ren', 'rename the function price to priceOf everywhere, also the file prices.js to catalog.js. everything has to work like before', ['no']);
+  const renCart = fs.readFileSync(path.join(tmp, 'ren', 'src', 'cart.js'), 'utf8');
+  expect(!ren.asked.length && /It works: npm test/.test(ren.out) && !fs.existsSync(path.join(tmp, 'ren', 'src', 'prices.js')) && renCart.includes("priceOf('a') + prices.priceOf('a') + item.price") && /const price = 3/.test(fs.readFileSync(path.join(tmp, 'ren', 'src', 'other.js'), 'utf8')), `rename: done exactly, without the AI, and proven by the tests${ren.asked.length ? `\n${ren.out}` : ''}`);
+  const unclear = (code, ask = 'rename f to g') => { put('unclear', 'a.js', code); return REN.plan(path.join(tmp, 'unclear'), ['a.js'], ask); };
+  expect(!unclear('function f() {}\nconst h = (f) => f;\n') && !unclear('function f() {}\nconst g = 1;\n') && !unclear('function f() {}\nconst o = { f };\n') && !unclear('x;\n') && !unclear('function f() {}\n', 'f is slow, rename nothing') && unclear('function f() {}\nf(); // "f"\nconst s = `${f()} f`;\n').write.get('a.js') === 'function g() {}\ng(); // "f"\nconst s = `${g()} f`;\n' && REN.plan(path.join(tmp, 'unclear'), ['a.js'], 'rename f to g and make it faster').more, 'rename: anything unclear is left to the AI');
+  // asked for tests, and a function that nobody calls
+  put('half', 'package.json', '{ "name": "half", "scripts": { "test": "node test.js" } }');
+  put('half', 'src/cart.js', 'module.exports = { total: (n) => n };\n');
+  put('half', 'test.js', "require('assert').strictEqual(require('./src/cart').total(1), 1);\n");
+  // the first answer goes to the planner, which finds no plan needed
+  const partly = await runIt('half', 'src/cart.js: total(n) adds the fee of 5 from src/fee.js, add tests for it', [
+    'No plan needed.',
+    `${f}js src/fee.js\nmodule.exports = { fee: () => 5 };\n${f}\n${f}js src/cart.js\nconst { fee } = require('./fee');\nmodule.exports = { total: (n) => n };\n${f}`,
+    `${f}js src/cart.js\nconst { fee } = require('./fee');\nmodule.exports = { total: (n) => n + fee() };\n${f}\n${f}js test.js\nrequire('assert').strictEqual(require('./src/cart').total(1), 6);\n${f}`,
+  ]);
+  expect(partly.asked.length === 3 && /no test file was written/.test(JSON.stringify(partly.asked[2])) && /never uses it/.test(JSON.stringify(partly.asked[2])) && /It works: npm test/.test(partly.out), `agent: missing tests and a function nobody calls are asked for${partly.asked.length === 2 ? '' : `\n${partly.out}`}`);
+  const counting = `READ ai/src/chats.js 51: ${Array.from({ length: 200 }, (x, i) => `if (d === ${i + 1}) return '${i + 1} days ago'; `).join('')}`;
+  const countAt = src('files.js').loopStart(counting);
+  const table = Array.from({ length: 300 }, (x, i) => `  [${i}, '${String.fromCharCode(97 + (i % 26))}${i * 7}'],`).join('\n');
+  expect(countAt > 20 && countAt < 400 && src('files.js').loopStart(table) < 0, 'files: counting up the same text without end is stopped, a real table is not');
+  const CM = src('commands.js');
+  const copied = CM.parse('```run\nnpm install\nExit code 0.\nOutput:\nup to date, audited 2 packages in 1s\n\nfound 0 vulnerabilities\n\n$ npm run report\nExit code 0.\nOutput:\nRunning the report...\n```').map((c) => c.cmd);
+  expect(copied.join(' | ') === 'npm install | npm run report', 'commands: output copied into a run block is not run');
+  const chance = src('chat.js').ChatViewProvider.prototype.answerChance.call({ tries: 0, proofFails: 0 }, { role: 'user', kind: 'commands', content: '$ npm test\nExit code 1.\n\nThese are the same commands as before with the same result. Do not run them again' });
+  expect(chance.temperature === 0.8, 'agent: after the same commands with the same result, the next answer is freer');
+  const firstAsk = over.asked[0] || {};
+  const freshAsk = over.asked[3] || {};
+  expect(firstAsk.temperature === 0 && firstAsk.seed === 1 && freshAsk.temperature === 0.8 && freshAsk.seed > 1 && (over.asked[1] || {}).temperature > 0 && (over.asked[1] || {}).seed !== (over.asked[2] || {}).seed, 'agent: the same request gets the same answer, a repair or a new try asks for another one');
+  expect(src('agent.js').wantedFiles('a notes api in plain node without packages: server.js listens on 127.0.0.1', []).join() === 'server.js' && !src('agent.js').wantedFiles('no README.md and without style.css', []).length, 'agent: "without packages: server.js" still wants server.js');
+  put('body', 'server.js', "const http = require('http');\nhttp.createServer((req, res) => res.end(req.body.text)).listen(1);\n");
+  expect(/never fills it/.test(K.slips(path.join(tmp, 'body'), ['server.js']).join()), 'calls: req.body in a plain node server is pointed out');
+  put('params', 'server.js', "const http = require('http');\nhttp.createServer((req, res) => { const { id } = req.params; res.end(id); }).listen(1);\n");
+  expect(/req\.params or req\.query/.test(K.slips(path.join(tmp, 'params'), ['server.js']).join()) && /read the body first/.test(src('hints.js').hint('SyntaxError: "undefined" is not valid JSON')), 'calls: req.params in a plain node server, and JSON.parse of nothing, are explained');
+  const plain = MI.honest('http://s/v1', 'mystery');
+  expect(/small model/.test(plain.join()) && !MI.honest('', 'gpt-5').some((l) => /small/.test(l)) && !MI.honest('', '').length && /pictures/.test(MI.honest('', 'qwen2.5-coder:14b').join()), 'model: settings say honestly what a model is good at');
+  put('fnval', 'src/d.js', "function delivery(sum) { return sum > 5 ? 0 : 490; }\nmodule.exports = { delivery };\n");
+  put('fnval', 'src/cart.js', "const { delivery } = require('./d');\nfunction total(s, on) { return on ? s + delivery : s; }\nfunction ok(s) { return s + delivery(s); }\nmodule.exports = { total, ok };\n");
+  const fnSlips = K.slips(path.join(tmp, 'fnval'), ['src/cart.js']).join();
+  put('fnval2', 'src/d.js', "function delivery(sum) { return 1; }\nmodule.exports = { delivery };\n");
+  put('fnval2', 'src/cart.js', "const { delivery } = require('./d');\nfunction total(s) { return s + delivery(s); }\nmodule.exports = { total };\n");
+  expect(/the function delivery itself/.test(fnSlips) && !/itself/.test(K.slips(path.join(tmp, 'fnval2'), ['src/cart.js']).join()), 'calls: a function added without being called is pointed out');
+  const H3 = src('hints.js');
+  expect(/\{ \} braces/.test(H3.hint("SyntaxError: Identifier 'todos' has already been declared")) && /const result = winner\(/.test(H3.hint("ReferenceError: Cannot access 'winner' before initialization")), 'hints: a name declared twice in a switch, and a variable that hides its function, say how to fix them');
+  const pushUps = 'pls make me litle page where i can cout my push ups, plus minus button and shoud not forget when i close it. just one index.html no react';
+  const pushSaid = P.meant(pushUps).join(' ');
+  expect(/localStorage/.test(pushSaid) && /no framework/.test(pushSaid) && !P.isWebsite(pushUps) && P.isWebsite('a website for my bakery') && /data\.json/.test(P.meant('a node cli todo list that does not forget the items when it restarts').join()) && !P.meant('fix the sum in cart.js').length, 'plan: everyday words become what they mean in code, and a counter page is no business website');
+  expect(/minimax/.test(P.meant('bestMove gives the index of the best field and must never lose').join()) && !/minimax/.test(P.meant('a page to count push ups').join()), 'plan: "never loses" comes with how a perfect player is made');
+  put('own', 'notes.txt', 'x');
+  const ownServer = await runIt('own', 'a notes api in plain node: server.js listens on 127.0.0.1 and the port from process.env.PORT. GET /notes gives a json list', [`${f}js server.js\nrequire('http').createServer((req, res) => res.end('[]')).listen(process.env.PORT || 3000, '127.0.0.1');\n${f}\n${f}run\nnode server.js\ncurl http://127.0.0.1:3000/notes\n${f}`, 'Done.', 'Done.']);
+  expect(/answered 1 request/.test(ownServer.out) && !/curl/.test(ownServer.out), `agent: a server the model starts gets its requests and is closed, it never runs on${/answered/.test(ownServer.out) ? '' : `\n${ownServer.out}`}`);
+  put('noscript', 'a.js', 'x');
+  const CM2 = src('commands.js');
+  expect(CM2.missingScript('node index.js add apple', path.join(tmp, 'noscript')) === 'index.js' && !CM2.missingScript('node a.js', path.join(tmp, 'noscript')) && !CM2.missingScript('npm test', path.join(tmp, 'noscript')) && !CM2.missingScript('node -e "1"', path.join(tmp, 'noscript')), 'commands: a command for a file that is not there is skipped');
+  put('hide', 'game.js', "function winner(b) { return b[0]; }\nfunction score(b) {\n  const winner = winner(b);\n  return winner ? 1 : 0;\n}\nconst result = winner([1]);\nmodule.exports = { score, result };\n");
+  const hid = K.slips(path.join(tmp, 'hide'), ['game.js']);
+  expect(hid.length === 1 && /game\.js:3: "const winner = winner/.test(hid[0]), 'calls: a variable named like the function it calls is pointed out');
+  put('order', 'a.js', 'const a = 1;\n');
+  put('order', 'b.js', 'const b = 1;\n');
+  put('order', 'c.js', 'const c = 1;\n');
+  const ordered = src('files.js').projectSnapshot(path.join(tmp, 'order'), 24000, null, '', ['a.js']).text;
+  expect(ordered.indexOf('a.js') > ordered.indexOf('c.js') && ordered.indexOf('b.js') < ordered.indexOf('c.js'), 'files: files changed in this request come last, so a local model reads less again');
+  // fixed in one file, broken in another: the broken change is taken back without the AI
+  put('left', 'package.json', '{ "name": "left", "scripts": { "test": "node test.js" } }');
+  put('left', 'src/d.js', 'module.exports = (s) => Math.round(10 / 100 * 100);\n');
+  put('left', 'src/cart.js', "const d = require('./d');\nmodule.exports = (s) => s - d(s);\n");
+  put('left', 'test.js', "require('assert').strictEqual(require('./src/cart')(100), 90);\n");
+  const leftRun = await runIt('left', 'the discount is wrong, 100 with 10 percent off should be 90', [`${f}js src/d.js\nmodule.exports = (s) => Math.round(s * 10 / 100);\n${f}\n${f}js src/cart.js\nconst d = require('./d');\nmodule.exports = (s) => s - d(s) / 100;\n${f}`, 'x', 'x']);
+  put('left2', 'package.json', '{ "name": "left2", "scripts": { "test": "node test.js" } }');
+  put('left2', 'src/d.js', 'module.exports = (s) => Math.round(10 / 100 * 100);\n');
+  put('left2', 'src/cart.js', "const d = require('./d');\nmodule.exports = (s) => s - d(s);\n");
+  put('left2', 'test.js', "require('assert').strictEqual(require('./src/cart')(100), 90);\n");
+  const left2 = await runIt('left2', 'the discount is wrong, 100 with 10 percent off should be 90', [`${f}js src/d.js\nmodule.exports = (s) => Math.round(s * 10 / 100);\n${f}\n${f}js src/cart.js\nconst d = require('./d');\nmodule.exports = (s) => s - d(s) / 100;\n${f}\n${f}run\nnpm test\n${f}`, 'x', 'x']);
+  expect(/without the change to src\/cart\.js/.test(left2.out), `agent: also when the model runs the tests itself, the change that broke them is taken back${/without the change/.test(left2.out) ? '' : `\n${left2.out}`}`);
+  put('left3', 'package.json', '{ "name": "left3", "scripts": { "test": "node test.js" } }');
+  put('left3', 'src/d.js', 'module.exports = (s) => 0;\n');
+  put('left3', 'src/cart.js', "const d = require('./d');\nmodule.exports = (s) => s;\n");
+  put('left3', 'test.js', "require('assert').strictEqual(require('./src/cart')(100), 100);\n");
+  const left3 = await runIt('left3', 'add a fee of 5 from src/d.js to the cart total, with a test', ['No plan needed.', `${f}js src/d.js\nmodule.exports = (s) => 5;\n${f}\n${f}js src/cart.js\nconst d = require('./d');\nmodule.exports = (s) => s + d(s);\n${f}\n${f}js test.js\nrequire('assert').strictEqual(require('./src/cart')(100), 100);\n${f}`, 'x', 'x']);
+  expect(!/without the change/.test(left3.out) && /s \+ d\(s\)/.test(fs.readFileSync(path.join(tmp, 'left3', 'src', 'cart.js'), 'utf8')), 'agent: when the tests were changed too, no change is taken back to please them');
+  expect(/without the change to src\/cart\.js/.test(leftRun.out) && /s - d\(s\);/.test(fs.readFileSync(path.join(tmp, 'left', 'src', 'cart.js'), 'utf8')) && leftRun.asked.length === 1, `agent: a change that broke the tests while another fixed the bug is taken back${/without the change/.test(leftRun.out) ? '' : `\n${leftRun.out}`}`);
+  put('empty', 'a.js', 'const n = 1;\n');
+  const emptyRun = await runIt('empty', 'set n to 2 in a.js', ['', `${f}js a.js\nconst n = 2;\n${f}`, 'Done.']);
+  expect(emptyRun.asked.length >= 2 && emptyRun.asked[1].temperature >= 0.8 && /n = 2/.test(fs.readFileSync(path.join(tmp, 'empty', 'a.js'), 'utf8')), 'agent: an empty answer is asked for once more');
+  const crud = proof.server('GET /notes gives a json list, POST /notes with {"text":"..."} adds one, DELETE /notes/<id> removes it', 'process.env.PORT; s.listen(1)');
+  expect(crud.asks.map((a) => a.method + a.url + a.body + (a.withId ? '+id' : '')).join(' ') === 'GET/notes POST/notes{"text":"hello"} DELETE/notes/+id', 'proof: "..." in a request body is sent as real text, and /notes/<id> gets the id later');
+  put('crud', 'notes.txt', 'x');
+  const crudSrv = (post) => `${f}js server.js\nconst notes = [];\nrequire('http').createServer((req, res) => {\n  if (req.method === 'GET') return res.end(JSON.stringify(notes));\n  if (req.method === 'POST') { ${post} }\n  if (req.method === 'DELETE') { notes.length = 0; res.statusCode = 204; return res.end(); }\n  res.statusCode = 404; res.end();\n}).listen(process.env.PORT || 3000, '127.0.0.1');\n${f}`;
+  const crudRun = await runIt('crud', 'a notes api in plain node: server.js listens on 127.0.0.1 and the port from process.env.PORT. GET /notes gives a json list, POST /notes with {"text":"..."} adds one and answers with it and its id, DELETE /notes/<id> removes it', [
+    crudSrv("res.statusCode = 400; return res.end('{\"error\":\"missing text\"}');"),
+    crudSrv("let b = ''; req.on('data', (d) => b += d); req.on('end', () => { let x; try { x = JSON.parse(b); } catch { res.statusCode = 400; return res.end(); } const n = { id: 1, text: x.text }; notes.push(n); res.statusCode = 201; res.end(JSON.stringify(n)); }); return;"),
+  ]);
+  expect(crudRun.asked.length === 2 && /read the whole body first/.test(JSON.stringify(crudRun.asked[1])) && /answered 5 requests/.test(crudRun.out), `agent: an api that never reads what is sent is found, and adding, listing and removing are tried${crudRun.asked.length === 2 ? '' : `\n${crudRun.out}`}`);
+  expect(/490 cents while the amount is below 5000 cents, and 0 when it is 5000 or more/.test(P.meant('add delivery: delivery(sum) which is 490 cents, but free from 5000 cents on').join()), 'plan: "free from 5000 on" is said the right way round');
+  put('destr', 'src/d.js', 'function delivery(s) { return 1; }\nmodule.exports = { delivery };\n');
+  put('destr', 'src/cart.js', "const { delivery } = require('./d');\nfunction total(cart, code, { delivery = false } = {}) {\n  return delivery ? 1 : 0;\n}\nmodule.exports = { total };\n");
+  expect(/the parameter "delivery" of total has the same name/.test(K.slips(path.join(tmp, 'destr'), ['src/cart.js']).join()), 'calls: a name inside { } of a parameter that hides an import is pointed out');
+  const copiedRead = src('files.js').lookUp(path.join(__dirname, '..'), [{ type: 'read', what: "ai/src/chats.js 51: return d === 1 ? 'yesterday' : `${d} days ago`;" }]);
+  expect(/ai\/src\/chats\.js lines 31-/.test(copiedRead.text || copiedRead) && !/no such file/.test(JSON.stringify(copiedRead)), 'files: "READ file 51: some code" reads that file around line 51');
+  put('piece', 'big.js', Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`).join('\n') + '\nmodule.exports = { v0 };\n');
+  const piece = await runIt('piece', 'big.js: v3 should be 33', [`${f}js big.js\nconst v3 = 33;\n${f}`, `${f}edit big.js\n<<<<<<< SEARCH\nconst v3 = 3;\n=======\nconst v3 = 33;\n>>>>>>> REPLACE\n${f}`, 'x']);
+  const bigNow = fs.readFileSync(path.join(tmp, 'piece', 'big.js'), 'utf8');
+  expect(/const v3 = 33;/.test(bigNow) && /const v29 = 29;/.test(bigNow) && /in place of all 31 lines/.test(JSON.stringify(piece.asked)), `agent: a few lines written in place of a whole file are not made, and the model is told why${/v29/.test(bigNow) ? '' : `\n${piece.out}`}`);
+  expect(/never express/.test(P.meant('a notes api in plain node without packages').join()) && !P.meant('a notes api in node').some((l) => /express/.test(l)), 'plan: "without packages" is said plainly, and only when asked');
+  put('bare', 'notes.txt', 'x');
+  const bare = await runIt('bare', 'hello.js prints hi, in plain node without packages', [`${f}js hello.js\nconsole.log('hi');\n${f}\n${f}run\nnpm install express\n${f}`, 'x', 'x']);
+  expect(/Skipped npm install express: the request says no packages/.test(bare.out) && !fs.existsSync(path.join(tmp, 'bare', 'node_modules')), `agent: a package is not installed when the request says without packages${/no packages/.test(bare.out) ? '' : `\n${bare.out}`}`);
+  put('marks', 'notes.txt', 'x');
+  await runIt('marks', 'add.js exports add(a, b)', [`${f}js add.js\n=======\nmodule.exports = { add: (a, b) => a + b };\n>>>>>>> REPLACE\n${f}`, 'x']);
+  expect(fs.readFileSync(path.join(tmp, 'marks', 'add.js'), 'utf8') === 'module.exports = { add: (a, b) => a + b };\n', 'agent: lines left over from an edit block never end up in a written file');
+  const echoed = src('edits.js').apply("const assert = require('assert');\nconst { total } = require('./cart');\n\nassert.strictEqual(total(1), 1);\nconsole.log('ok');\n", [{ search: ["assert.strictEqual(total(1), 1);", "console.log('ok');"], replace: ["const assert = require('assert');", "const { total } = require('./cart');", "assert.strictEqual(total(1), 1);", "assert.strictEqual(total(2), 2);", "console.log('ok');"] }]);
+  expect(echoed.text.split('require(').length === 3 && /total\(2\)/.test(echoed.text) && /console\.log\('ok'\);\n$/.test(echoed.text), 'edits: lines from just above a change that the new lines repeat are not added twice');
+  const kept2 = src('edits.js').apply('a();\nb();\n', [{ search: ['b();'], replace: ['a();', 'b();'] }]);
+  expect(kept2.text === 'a();\na();\nb();\n', 'edits: a short line written twice on purpose stays');
+  put('params2', 'notes.txt', 'x');
+  const params2 = await runIt('params2', 'a page counter in plain node without packages: server.js answers GET /count', [`${f}js server.js\nconst http = require('http');\nhttp.createServer((req, res) => { const { id } = req.params; res.end(String(id)); }).listen(process.env.PORT || 3000, '127.0.0.1');\n${f}\n${f}run\nnode server.js\n${f}`, 'x', 'x', 'x']);
+  expect(params2.asked.some((a) => /Glazecode also sees this in the code:[\s\S]*req\.params or req\.query/.test(JSON.stringify(a))), `agent: when a command fails, what is visibly wrong in the code goes with it${params2.asked.length ? '' : `\n${params2.out}`}`);
+  const arrowed = src('edits.js').apply("function ago(ms) {\n  const s = ms;\n  if (s < 60) return 'now';\n  if (s < 864000) return 'h';\n  return 'd';\n}\n", [{ search: ['const ago = (ms) => {', '  const s = ms;', "  if (s < 60) return 'now';", "  if (s < 864000) return 'h';", "  return 'd';", '};'], replace: ['const ago = (ms) => {', '  const s = ms;', "  if (s < 60) return 'now';", "  if (s < 86400) return 'h';", "  return 'd';", '};'] }]);
+  expect(arrowed.done === 1 && /^function ago\(ms\) \{/.test(arrowed.text) && /s < 86400\) return 'h'/.test(arrowed.text), 'edits: SEARCH lines written a bit differently from the file still change just the lines that differ');
+  const vague = src('edits.js').apply('a = 1;\nb = 2;\nc = 3;\n', [{ search: ['x = 9;', 'y = 9;', 'z = 9;'], replace: ['x = 9;', 'y = 8;', 'z = 9;'] }]);
+  expect(vague.done === 0 && vague.failed.length === 1, 'edits: SEARCH lines that are not in the file at all change nothing');
+  expect(/no req\.body and no req\.params/.test(P.meant('a notes api in plain node without packages: GET /notes lists, POST /notes adds').join()) && !P.meant('a notes page in plain html').some((l) => /req\.body/.test(l)), 'plan: a plain node web api gets the way to read a body and an id');
+  const ef = src('proof.js').exampleFaults([{ cmd: 'node index.js add buy milk', code: 0, out: "Error loading data: Error: ENOENT: no such file\n    at load (index.js:9:26)" }, { cmd: 'node index.js list', code: 0, out: '' }]);
+  expect(ef.some((x) => /does not show "buy milk"/.test(x)) && ef.some((x) => /printed an error: Error loading data/.test(x)), 'proof: an added item missing from the list, and an error with exit code 0, are faults');
+  expect(!src('proof.js').exampleFaults([{ cmd: 'node index.js add buy milk', code: 0, out: 'added' }, { cmd: 'node index.js list', code: 0, out: '1. buy milk' }]).length, 'proof: a list that shows what was added is fine');
+  put('req', 'src/delivery.js', 'function delivery(sum) { return sum < 5000 ? 490 : 0; }\nmodule.exports = { delivery };\n');
+  put('req', 'src/cart.js', "const { price } = require('./prices');\nfunction total(s, o) { return s + (o ? delivery(s) : 0); }\nmodule.exports = { total };\n");
+  put('req', 'src/prices.js', 'module.exports = { price: () => 1 };\n');
+  put('req', 'src/other.js', "function f(delivery) { return delivery(1); }\nmodule.exports = { f };\n");
+  const reqFix = src('autofix.js').requires(path.join(tmp, 'req'), ['src/cart.js', 'src/other.js']);
+  const cartNow = fs.readFileSync(path.join(tmp, 'req', 'src', 'cart.js'), 'utf8');
+  expect(reqFix.length === 1 && /require\('\.\/prices'\);\nconst \{ delivery \} = require\('\.\/delivery'\);/.test(cartNow) && !/require/.test(fs.readFileSync(path.join(tmp, 'req', 'src', 'other.js'), 'utf8')) && !src('autofix.js').requires(path.join(tmp, 'req'), ['src/cart.js']).length, 'autofix: a forgotten require of a project function is added, a parameter of that name gets none, and twice changes nothing');
+  put('exp', 'src/delivery.js', 'function delivery(sum) { return sum < 5000 ? 490 : 0; }\n');
+  put('exp', 'src/cart.js', "const { delivery } = require('./delivery');\nmodule.exports = { total: (s) => s + delivery(s) };\n");
+  const expFix = src('autofix.js').requires(path.join(tmp, 'exp'), ['src/delivery.js', 'src/cart.js']);
+  expect(expFix.length === 1 && /\nmodule\.exports = \{ delivery \};\n$/.test(fs.readFileSync(path.join(tmp, 'exp', 'src', 'delivery.js'), 'utf8')) && !src('autofix.js').requires(path.join(tmp, 'exp'), ['src/delivery.js', 'src/cart.js']).length, 'autofix: a function another file asks for but that was never exported gets exported, once');
+  expect(proof.examples('"node t.js add milk" adds, "node t.js list" lists, "node t.js done 1" checks it off', ['t.js'], { recheck: true }).join('; ') === 'node t.js add milk; node t.js list; node t.js done 1; node t.js list' && proof.examples('"node t.js add milk" adds, "node t.js list" lists, "node t.js done 1" checks it off', ['t.js']).length === 3, 'proof: after an example that checks one off, the list is shown once more');
+  const same = src('proof.js').exampleFaults([{ cmd: 'node t.js add milk', code: 0, out: 'ok' }, { cmd: 'node t.js list', code: 0, out: '1. milk' }, { cmd: 'node t.js done 1', code: 0, out: 'ok' }, { cmd: 'node t.js list', code: 0, out: '1. milk' }]);
+  const differs = src('proof.js').exampleFaults([{ cmd: 'node t.js add milk', code: 0, out: 'ok' }, { cmd: 'node t.js list', code: 0, out: '1. [ ] milk' }, { cmd: 'node t.js done 1', code: 0, out: 'ok' }, { cmd: 'node t.js list', code: 0, out: '1. [x] milk' }]);
+  expect(same.some((x) => /changed nothing/.test(x)) && !differs.length, 'proof: a "done" that changes nothing in the list is a fault');
+  const H2 = src('hints.js');
+  put('hint', 'a.js', "const a = '{';\nfunction total(x) {\n  if (x) {\n    return 1;\n  }\n  return 2;\n\nmodule.exports = { total };\n");
+  expect(/opened in line 2 is never closed/.test(H2.snippet('a.js:9 SyntaxError: Unexpected end of input', path.join(tmp, 'hint'))) && H2.unclosed('f(() => { return `a${1}`; }); // (\n') === 0, 'hints: a missing bracket is shown where it was opened, not at the end of the file');
+  const closed = src('edits.js').apply('function a() {\n  return 1;\n}\nb();\n', [{ search: ['function a() {', '  return 1;', '}'], replace: ['function a() {', '  if (x) { y(); }', '  return 2;'] }]).text;
+  const leftOpen = src('edits.js').apply('function a() {\n  return 1;\n}\n', [{ search: ['function a() {', '  return 1;', '}'], replace: ['function a() {', '  return 2;', '}'] }]).text;
+  expect(closed === 'function a() {\n  if (x) { y(); }\n  return 2;\n}\nb();\n' && leftOpen === 'function a() {\n  return 2;\n}\n', 'edits: a closing bracket the new lines forgot comes back');
+  expect(P.parseSteps('1. Add it to a.js | done when: f(1) is 2\n2. Test a.js | done when: f(1) is 2\n3. Use it in b.js | done when: b works\n4. Test the app').length === 2, 'plan: steps with the same goal are one step, and testing is none');
+  const E2 = src('edits.js');
+  const full = "module.exports = { winner, best };\nfunction winner(b) {\n  return b[0];\n}\n// the best field\nfunction best(b) {\n  return 1;\n}\nfunction gone() {\n  return 2;\n}\n";
+  const half = "module.exports = { winner, best };\nfunction winner(b) {\n  return b[1];\n}\n";
+  const saved = E2.keepLost(full, half, 'game.js');
+  expect(saved.kept.join() === 'best' && /b\[1\]/.test(saved.text) && /the best field\nfunction best/.test(saved.text) && !E2.keepLost(full, half.replace(', best', ''), 'game.js').kept.length
+    && !E2.keepLost(full, `const best = () => 3;\n${half}`, 'game.js').kept.length && !E2.keepLost(full, `const { best } = require('./b');\n${half}`, 'game.js').kept.length && !E2.keepLost(full, half, 'game.py').kept.length,
+  'edits: a function that a rewritten file still needs is never lost');
+  const loose = E2.hunks('<<<<<<< SEARCH\n11 a();\n12   b();\n>>>>>>> REPLACE\n11 a();\n12   c();');
+  expect(loose.length === 1 && E2.apply('a();\n  b();\n', loose).text === 'a();\n  c();\n' && E2.apply('1 a\n5 b\n', [{ search: ['1 a', '5 b'], replace: ['x'] }]).text === 'x\n', 'edits: a missing ======= and copied line numbers do no harm');
+  expect(E2.newFile('', [{ search: ['a', 'b'], replace: ['a', 'b'] }]) === 'a\nb\n' && !E2.newFile('', [{ search: ['a();'], replace: ['b();'] }]), 'edits: a new file written as its own change is a new file, a change to a missing file is not');
+  expect(!P.needsPlan('pls make me a little page to count push ups, just one index.html no react', { projectFiles: 0 }) && P.parseSteps('1. Create a new directory for the project.\n2. Add a list').length === 1, 'plan: one file is built in one go, and the project folder is no step');
+  expect(C.parse('```run npm test\n# Run the tests\n```').map((c) => c.cmd).join() === 'npm test', 'commands: one written right behind "run" counts');
+  put('lib', 'package.json', '{ "dependencies": { "tinytable": "^3.0.0" } }');
+  put('lib', 'node_modules/tinytable/package.json', '{ "name": "tinytable", "version": "3.2.0", "types": "index.d.ts" }');
+  put('lib', 'node_modules/tinytable/index.d.ts', 'export declare function layout(o: object): string;\n');
+  put('lib', 'a.js', 'one();\ntwo();\n');
+  const lib = path.join(tmp, 'lib');
+  expect(/function layout/.test(D.prompt(lib, false, 'use the tinytable package')) && !/function layout/.test(D.prompt(lib, false, 'fix the header')), 'docs: a package the request names comes with its documentation');
+  const past = src('files.js').lookUp ? src('files.js').lookUp(lib, [{ type: 'read', what: 'a.js 151-153' }], 5000) : null;
+  expect(!past || /has only 2 lines/.test(past.text) && /two\(\)/.test(past.text), 'files: reading past the end shows the end, and says so');
+  const unfair = await require('./score.js').self();
+  expect(!unfair.length, `scoreboard: every task fails before anything is done and can be solved${unfair.length ? `\n${unfair.join('\n')}` : ''}`);
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

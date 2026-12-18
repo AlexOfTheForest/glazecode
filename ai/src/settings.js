@@ -10,6 +10,7 @@ const chats = require('./chats');
 const localai = require('./localai');
 const connections = require('./connections');
 const openrouter = require('./openrouter');
+const modelinfo = require('./modelinfo');
 
 let panel;
 let pendingSection = null;
@@ -24,6 +25,12 @@ const KEYS = {
   temperature: 'number',
   maxTokens: 'number',
   maxContextChars: 'number',
+  fitContext: 'boolean',
+  deepThinking: 'boolean',
+  'memory.enabled': 'boolean',
+  'docs.online': 'boolean',
+  'agent.askFirst': 'boolean',
+  'agent.look': 'boolean',
   systemPrompt: 'string',
   'agent.stepByStep': ['auto', 'always', 'off'],
   'agent.autoPreview': 'boolean',
@@ -169,6 +176,7 @@ async function pushState(context) {
     hasKey,
     chatgpt: { ...plan, busy: !!signInAbort, active: c.apiType === 'chatgpt' },
     copilot: { ...cop, icon: require('./brandicons').github, busy: !!copilotAbort, active: c.apiType === 'copilot', connected: connections.list(context.globalState).some((x) => x.baseUrl === copilot.ID) },
+    honest: modelinfo.honest(c.baseUrl, c.chatModel),
     chats: chats.list(context.globalState).length,
     version: context.extension.packageJSON.version,
     support: supportLinks().map(({ id, name, icon }) => ({ id, name, icon })),

@@ -7,18 +7,43 @@ const PATH_RE = /^(?:[\w@.\-/\\ ]+\.[\w]+|(?:[\w@.\-]+\/)*(?:Makefile|Dockerfile
 const langs = require('./langs');
 const DEFAULT_NAMES = { html: 'index.html', css: 'style.css', js: 'script.js', javascript: 'script.js' };
 
+/** How to change a few lines of a file without writing it all again (see edits.js). */
+const EDIT_RULES = [
+  'To change an EXISTING file, write only the lines that change, in an edit block with its path:',
+  '```edit src/app.js',
+  '<<<<<<< SEARCH',
+  'the lines as they are in the file now, copied exactly, with 2 or 3 lines around them so only one place matches',
+  '=======',
+  'the same lines as they should be',
+  '>>>>>>> REPLACE',
+  '```',
+  'Several changes to one file go in the same block, one SEARCH/REPLACE after the other. Never shorten the SEARCH lines with "..." and leave out line numbers.',
+];
+
+const WHOLE_LINES = 150;
+/** For small models (see modelinfo.small): a short file again in full, and changes only where the file is too long for that. */
+const WHOLE_RULES = [
+  `To change an EXISTING file of up to ${WHOLE_LINES} lines: write the whole file again, complete, in a normal code block with its path. Keep everything in it that the request doesn't change, word for word.`,
+  `Only for a file longer than ${WHOLE_LINES} lines, write just the lines that change, in an edit block:`,
+  ...EDIT_RULES.slice(1),
+  'Write only the files that really change.',
+];
+
 /** Instructions appended to every chat system prompt (visible in the traffic log). */
 const BASE_RULES = [
   'You work like a coding agent inside the editor. Glazecode writes every file you output straight into the user\'s project and shows it live in the editor, so:',
   '1) Start with ONE short sentence saying what you will do (in the user\'s language).',
-  '2) Then output each file as a fenced code block whose info string is the language and the relative path, e.g. ```html index.html  or  ```jsx src/App.jsx. Always the COMPLETE file content, never "..." or placeholders.',
+  '2) A NEW file, or a short one where most lines change: a fenced code block whose info string is the language and the relative path, e.g. ```html index.html  or  ```jsx src/App.jsx. Always the COMPLETE file content, never "..." or placeholders.',
+  ...EDIT_RULES,
   '3) After the files, give at most 3 short lines on what you did and what to try next. Do not explain the code line by line and do not repeat file contents.',
   'Never use absolute paths or "..". Only label code blocks with a path for files you want written.',
-  'Never write a note such as "(wrote src/App.jsx)" or "rest unchanged" instead of a file: every file you create or change is written out in full.',
+  'Never write a note such as "(wrote src/App.jsx)" or "rest unchanged" instead of code: a new file is written out in full, a change is an edit block.',
   'When you change existing code, build on it: reuse the fields, checks and helpers it already has instead of adding a second way to do the same thing, keep its names and style, and put each change in the file and class where that behaviour already lives.',
   'To move, rename or delete files or folders, add a block ```files with one line each: move old/path -> new/path, delete path, or mkdir path. Glazecode does them after writing the files (undo brings everything back), so also update every import or reference to what you moved. Delete only what the request asks to remove.',
   'Plain websites (no framework asked for) must run by opening index.html, with relative links to style.css / script.js.',
 ];
+/** The request may be for anything: the model, not a word list, decides what it takes. */
+const KIND_RULE = 'First decide what kind of project this is. When it is not a page for a browser (a phone app, a browser or editor extension, a game mod, a desktop program, firmware, a compiler, machine learning, a server), use the language, files and build tool that are normal for it, with the manifest or project file it needs to run, and leave the website, React and Vite rules below aside. Say in one line how to start it when Glazecode can\'t.';
 const VITE_RULES = [
   'Node.js and npm are installed. When the user asks for React (or the project already uses Vite), make a real Vite project:',
   'package.json ({"name", "private": true, "type": "module", "scripts": {"dev": "vite", "build": "vite build", "preview": "vite preview"},',
@@ -38,9 +63,11 @@ const CDN_RULES = [
  * Instructions appended to every chat system prompt (visible in the traffic log). A program in another language
  * gets that language's rules instead of the ones for npm and websites.
  */
-const fileRules = (npm, lang = null) => (lang
-  ? [...BASE_RULES.slice(0, -1), langs.rules(lang)]
-  : [...BASE_RULES, ...(npm ? VITE_RULES : CDN_RULES)]).join('\n');
+const fileRules = (npm, lang = null, small = false) => {
+  const at = BASE_RULES.indexOf(EDIT_RULES[0]);
+  const base = small ? [...BASE_RULES.slice(0, at), ...WHOLE_RULES, ...BASE_RULES.slice(at + EDIT_RULES.length)].map((l) => l.replace('a change is an edit block.', 'and so is a short one that changes.')) : BASE_RULES;
+  return (lang ? [...base.slice(0, -1), langs.rules(lang)] : [...base, KIND_RULE, ...(npm ? VITE_RULES : CDN_RULES)]).join('\n');
+};
 
 /**
  * Sent with website work only. Models drift to the same few defaults (one font, a purple gradient, a centred
@@ -165,16 +192,19 @@ function codeBlocks(md) {
  */
 function withoutWrittenFiles(md) {
   const written = new Set(extractFiles(md).map((x) => x.path));
-  if (!written.size) return md;
-  return mergeFences(md).replace(/```([^\n`]*)\n[\s\S]*?\n?```/g, (block, info) => {
+  const changed = (info) => /^\s*(?:edit|append)\b/i.test(info);
+  if (!written.size && !/```(?:edit|append)\b|```[^\n`]+\n(?![\s\S]*```)/i.test(md)) return md;
+  // an answer that was cut off inside a file: the start of that file is on disk too
+  const whole = mergeFences(md).replace(/```edit\b[^\n]*\n(?:\s*<{5,}[\s\S]*?>{5,}[^\n]*\n?)+\s*```/gi, '').replace(/```([^\n`]*)\n(?:(?!```)[\s\S])*$/, (rest, info) => (parseInfo(info).file ? '' : rest));
+  return whole.replace(/```([^\n`]*)\n[\s\S]*?\n?```/g, (block, info) => {
     const file = parseInfo(info).file;
     // dropped without a note: small models copy a note like "(wrote App.jsx)" instead of writing the file
-    return file && written.has(normalize(file)) ? '' : block;
+    return file && (changed(info) || written.has(normalize(file))) ? '' : block;
   }).replace(/\n{3,}/g, '\n\n');
 }
 
 function extractFiles(md) {
-  const blocks = codeBlocks(md);
+  const blocks = codeBlocks(md).filter((b) => !/^(?:edit|append)$/i.test(b.lang));
   let files = blocks.filter((b) => b.file).map((b) => ({ path: normalize(b.file), content: b.content }));
   if (!files.length) {
     const byLang = {};
@@ -208,6 +238,8 @@ const LOCK = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|g
 // a line that declares something: a class, function, method, type or engine macro, in most languages
 const DECL = /^\s{0,12}(?:(?:export|default|public|private|protected|internal|static|abstract|final|async|virtual|override|pub(?:\([\w:]+\))?|unsafe|extern|inline|sealed|partial|open|data|local|@\w+(?:\([^)]*\))?)\s+)*(?:(?:function\*?|class|interface|type|enum|struct|union|impl|trait|fn|def|func|module|namespace|record|object|protocol|extension|signal|class_name|extends|UCLASS|USTRUCT|UENUM|UFUNCTION)(?=[\s<(])|const\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>|const\s+\w+\s*=\s*(?:async\s+)?function\b)/;
 const METHOD = /^\s{0,12}(?:(?:public|private|protected|internal|static|virtual|override|abstract|final|async|inline|unsafe|sealed|extern|synchronized)\s+)+[\w<>[\],.?*&:\s]*?\b\w+\s*\([^;{}]*\)?\s*(?:\{|=>|$|const|override|throws)/;
+// JavaScript: a method of a class has no keyword at all ("async send(text) {")
+const CLASS_METHOD = /^ {2,4}(?:(?:static|async|get|set)\s+|\*\s*)*(?!(?:if|for|while|switch|catch|function|return|else|do|with)\b)#?[\w$]+\s*\([^;]*\)\s*\{\s*$/;
 const COMMENT = /^\s*(?:\/\/|#(?!\[)|\/?\*|--|;)/;
 // C and C++: a declaration without a keyword in front ("void Dash(float Power);" in a header)
 const C_DECL = /^\s{0,12}(?!(?:return|else|new|delete|throw|case|goto|if|for|while|switch|sizeof|co_return)\b)(?:virtual\s+|static\s+|inline\s+|explicit\s+)*[\w:<>,]+[\s*&]+[*&]?~?\w+\s*\([^;{}=]*\)\s*(?:const)?\s*(?:override|final)?\s*(?:;|\{|$)/;
@@ -250,8 +282,19 @@ function relevance(rel, code, words, text, weight = () => 1) {
       score += n * weight(w);
     }
   }
+  // the request names the file without its ending: "the updater" is updater.js
+  if (words.includes(base.replace(/\.\w+$/, ''))) score += 40;
+  // texts and data mention everything and are rarely what has to change
+  if (score < 100 && /\.(md|txt|xml|ya?ml|csv|svg|json)$/i.test(lower)) score *= 0.4;
   if (/(^|\/)(main|index|app|program|lib|mod|game|server)\.\w+$|^(package\.json|cargo\.toml|go\.mod|project\.godot|default\.project\.json)$/i.test(lower)) score += 2;
   return score;
+}
+
+/** What a file declares, with line numbers, so the part that matters can be read with READ path from-to. */
+function declaredAt(lines, rel) {
+  const cish = /\.(c|h|cc|cpp|cxx|hpp|hh)$/i.test(rel);
+  return lines.flatMap((l, i) => (!COMMENT.test(l) && (DECL.test(l) || METHOD.test(l) || CLASS_METHOD.test(l) || (cish && C_DECL.test(l)))
+    ? [`${String(i + 1).padStart(5)}  ${l.trim().replace(/\s+/g, ' ').replace(/\s*[{:;]\s*$/, '').slice(0, 110)}`] : []));
 }
 
 /**
@@ -259,7 +302,11 @@ function relevance(rel, code, words, text, weight = () => 1) {
  * A project too big for the budget gets the files that matter for `focus` (the request) in full, then a map of what
  * every other file declares; the model can ask for more with READ and SEARCH.
  */
-function projectSnapshot(root, budget = 24000, only = null, focus = '') {
+/**
+ * last: files changed in this request. They come at the end, so the part before them stays the same from answer to
+ * answer, and a local model can reuse what it already read instead of reading it all again (minutes on a slow PC).
+ */
+function projectSnapshot(root, budget = 24000, only = null, focus = '', last = []) {
   const fs = require('fs');
   const list = listProject(root, 4000);
   const code = list.filter((rel) => langs.isCode(rel) && !LOCK.test(rel) && (!only || only.includes(rel)));
@@ -268,7 +315,8 @@ function projectSnapshot(root, budget = 24000, only = null, focus = '') {
   if (only || total + code.length * 20 > budget) return bigSnapshot(root, budget, list, code, sizes, focus);
   let text = '';
   const skipped = [];
-  for (const rel of list) {
+  const later = new Set(last);
+  for (const rel of [...list.filter((r) => !later.has(r)), ...list.filter((r) => later.has(r))]) {
     if (!langs.isCode(rel) || LOCK.test(rel) || (only && !only.includes(rel))) { skipped.push(rel); continue; }
     let t;
     try { t = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { continue; }
@@ -336,6 +384,15 @@ function bigSnapshot(root, budget, list, code, sizes, focus) {
     const block = `${p.rel}, lines ${p.from}-${p.to} (part of a longer file):\n\`\`\`\n${p.body}\n\`\`\`\n`;
     if (text.length + block.length > budget * 0.4) break;
     text += block;
+  }
+  // the files that fit the request best but are too long to show: where everything in them is
+  for (const f of ranked.slice(0, 3)) {
+    if (f.c.length <= budget * 0.45 || !f.score) continue;
+    const lines = f.c.split(/\r?\n/);
+    const map = declaredAt(lines, f.rel);
+    let body = map.join('\n');
+    if (body.length > budget * 0.12) body = `${body.slice(0, budget * 0.12).replace(/\n[^\n]*$/, '')}\n…`;
+    if (body) text += `${f.rel} has ${lines.length} lines, too long to show whole. What it declares, by line (READ ${f.rel} 120-200 shows those lines):\n${body}\n\n`;
   }
   for (const f of ranked) {
     if (text.length > budget * 0.6) break;
@@ -512,11 +569,11 @@ function fileOps(md) {
 }
 
 // ---------- READ and SEARCH: the model asks for more of a big project before it changes it ----------
-/** "READ src/a.js" and "SEARCH useInventory" lines in an answer (outside code blocks), at most 8. */
+/** "READ src/a.js", "SEARCH useInventory" and "DOCS zod object" lines in an answer (outside code blocks), at most 8. */
 function lookups(md) {
   const prose = String(md || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/```[\s\S]*?(```|$)/g, '');
   const out = [];
-  for (const m of prose.matchAll(/^[ \t>*-]*(READ|SEARCH)\s*:?\s+[`"']?(.+?)[`"']?\s*$/gm)) {
+  for (const m of prose.matchAll(/^[ \t>*-]*(READ|SEARCH|DOCS)\s*:?\s+[`"']?(.+?)[`"']?\s*$/gm)) {
     const what = m[2].trim();
     if (what && !out.some((x) => x.type === m[1].toLowerCase() && x.what === what)) out.push({ type: m[1].toLowerCase(), what });
   }
@@ -530,11 +587,14 @@ function lookUp(root, asks, budget = 40000) {
   const code = list.filter((rel) => langs.isCode(rel) && !LOCK.test(rel));
   let text = '';
   const names = [];
-  for (const a of asks) {
+  for (const a of asks.filter((x) => x.type !== 'docs')) { // documentation comes from docs.js
     if (a.type === 'read') {
       // "READ src/a.js 120-180" (or src/a.js:120-180, "lines 120 to 180") reads part of a long file
-      const range = a.what.match(/^(.+?)(?:\s*[: ]\s*|\s+lines?\s+)(\d+)\s*(?:-|–|to|\.\.)\s*(\d+)\s*$/i);
-      const want = normalize(range ? range[1] : a.what);
+      let range = a.what.match(/^(.+?)(?:\s*[: ]\s*|\s+lines?\s+)(\d+)\s*(?:-|–|to|\.\.)\s*(\d+)\s*$/i);
+      // "READ src/a.js 51: return …" copies a search result: the file at the start, and around that line
+      const lead = !range && !list.includes(normalize(a.what)) ? a.what.match(/^([\w@.\/\\-]+\.\w+)(?:\s*[: ]\s*(\d+)\b)?/) : null;
+      if (lead && lead[2]) range = [a.what, lead[1], String(Math.max(1, +lead[2] - 20)), String(+lead[2] + 40)];
+      const want = normalize(range ? range[1] : lead ? lead[1] : a.what);
       const rel = list.includes(want) ? want : (() => { const same = list.filter((f) => path.posix.basename(f) === path.posix.basename(want)); return same.length === 1 ? same[0] : ''; })();
       if (!rel) { text += `READ ${a.what}: there is no such file in the project.\n\n`; names.push(`${a.what} (not found)`); continue; }
       let c = '';
@@ -544,6 +604,7 @@ function lookUp(root, asks, budget = 40000) {
       const numbered = (from, to) => lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
       if (range) {
         let from = Math.max(1, +range[2]);
+        if (from > lines.length) { text += `${rel} has only ${lines.length} lines. `; from = Math.max(1, lines.length - Math.min(80, +range[3] - +range[2] + 20)); range[3] = lines.length; }
         let to = Math.min(lines.length, Math.max(from, +range[3]));
         while (to > from && numbered(from, to).length > room) to = from + Math.floor((to - from) * 0.7);
         text += `${rel} lines ${from}-${to} of ${lines.length}:\n\`\`\`\n${numbered(from, to)}\n\`\`\`\n\n`;
@@ -553,9 +614,7 @@ function lookUp(root, asks, budget = 40000) {
         names.push(rel);
       } else {
         // too long to read whole: where everything is, by line, so the model can read the part it needs
-        const map = [];
-        lines.forEach((l, i) => { if (!COMMENT.test(l) && (DECL.test(l) || METHOD.test(l) || (/\.(c|h|cc|cpp|cxx|hpp|hh)$/i.test(rel) && C_DECL.test(l)))) map.push(`${String(i + 1).padStart(5)}  ${l.trim().replace(/\s+/g, ' ').replace(/\s*[{:;]\s*$/, '').slice(0, 110)}`); });
-        let shown = map.join('\n');
+        let shown = declaredAt(lines, rel).join('\n');
         if (shown.length > room * 0.8) shown = `${shown.slice(0, room * 0.8).replace(/\n[^\n]*$/, '')}\n…`;
         text += `${rel} has ${lines.length} lines, too long to show whole. What it declares, by line (READ ${rel} 120-200 shows those lines):\n${shown}\n\n`;
         names.push(`${rel} (outline)`);
@@ -585,14 +644,67 @@ function lookUp(root, asks, budget = 40000) {
 function loopStart(text) {
   const t = String(text || '');
   const end = t.length;
-  if (end < 4000) return -1;
-  for (let len = 3; len <= 300; len++) {
+  for (let len = 3; len <= 300 && end >= 4000; len++) {
     const unit = t.slice(end - len);
     let n = 1;
     while (n * len < end && t.slice(end - (n + 1) * len, end - n * len) === unit) n++;
     if (n >= 8 && n * len >= 4000) return end - n * len + len;
   }
+  // the same with only the numbers counting up: if (d === 1) …; if (d === 2) …; on and on, also inside one line
+  // every number becomes one 0, so 9, 10 and 100 look alike; back maps a place in it to the place in the answer
+  const back = [];
+  let counted = '';
+  for (const m of t.matchAll(/\d+|\D+/g)) {
+    if (/^\d/.test(m[0])) { back.push(m.index); counted += '0'; } else { for (let i = 0; i < m[0].length; i++) back.push(m.index + i); counted += m[0]; }
+  }
+  back.push(end);
+  const shown = (i) => back[Math.max(0, Math.min(i, back.length - 1))];
+  if (counted !== t && end >= 3000) {
+    const end = counted.length;
+    for (let len = 12; len <= 200; len++) {
+      const unit = counted.slice(end - len);
+      let n = 1;
+      while (n * len < end && counted.slice(end - (n + 1) * len, end - n * len) === unit) n++;
+      if (n >= 12 && n * len >= 1500 && /[a-z]{2}/i.test(unit)) return shown(end - n * len + len);
+    }
+    // the counting ends anywhere in the unit, so look from every place the newest unit could start
+    for (let len = 12; len <= 200; len++) {
+      for (let cut = 1; cut < Math.min(len, 60); cut++) {
+        const stop = end - cut;
+        const unit = counted.slice(stop - len, stop);
+        let n = 1;
+        while (n * len < stop && counted.slice(stop - (n + 1) * len, stop - n * len) === unit) n++;
+        if (n >= 12 && n * len >= 1500 && /[a-z]{2}/i.test(unit)) return shown(stop - n * len + len);
+      }
+    }
+  }
+  // several whole lines in turn, over and over (a list that starts again from the top)
+  const at = t.lastIndexOf('\n') + 1;
+  const lines = t.slice(0, at).split('\n').slice(0, -1);
+  for (let p = 2; p <= 40 && p * 5 <= lines.length; p++) {
+    const same = (k) => { for (let i = 1; i <= p; i++) if (lines[lines.length - i] !== lines[lines.length - i - k * p]) return false; return true; };
+    const unit = lines.slice(-p).join('\n').length + 1;
+    if (unit < 100 || !lines.slice(-p).some((l) => /[a-z]{3,}.*\s.*[a-z]{3,}/i.test(l)) || !same(1)) continue;
+    let n = 2;
+    while ((n + 1) * p <= lines.length && same(n)) n++;
+    if (n >= 5) return at - n * unit + unit;
+  }
   return -1;
 }
 
-module.exports = { mentionMatches, mentions, mentionText, projectRules, rulesPrompt, RULES_TEMPLATE, loopStart, fileOps, lookups, lookUp, outline, focusWords, LOCK, projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };
+/** Where a ```remember block starts that goes on and on (small models list everything there), or -1. Only a few facts belong in it. */
+function endlessNotes(text) {
+  const at = String(text || '').lastIndexOf('```remember');
+  const rest = at < 0 ? '' : text.slice(at + 3);
+  return at >= 0 && !rest.includes('```') && rest.split('\n').length > 9 ? at : -1;
+}
+
+/** An answer that was stopped while it repeated itself: without the open notes at its end, and whether all its files are complete. */
+function untilLoop(reply) {
+  const at = reply.lastIndexOf('```remember');
+  const text = (at >= 0 && !reply.slice(at + 3).includes('```') ? reply.slice(0, at) : reply).trimEnd();
+  const fences = (text.match(/^[ \t]*```/gm) || []).length;
+  return { text, whole: fences > 0 && fences % 2 === 0 };
+}
+
+module.exports = { WHOLE_LINES, endlessNotes, untilLoop, mentionMatches, mentions, mentionText, projectRules, rulesPrompt, RULES_TEMPLATE, loopStart, fileOps, lookups, lookUp, outline, focusWords, LOCK, projectSnapshot, fileRules, designRules, withoutWrittenFiles, listProject, slugFromPrompt, FILE_RULES, parseInfo, codeBlocks, extractFiles, mergeFences, unfence, normalize, safeJoin };
