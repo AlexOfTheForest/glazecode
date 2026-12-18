@@ -2,6 +2,7 @@
 // with the one before.
 //   node build/score.js --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b
 //   node build/score.js … --only todo,bug      some of the tasks        --times 3   each task three times
+//   node build/score.js … --minutes 60         time for each task, 20 without it; a slow PC is not a worse model
 //   node build/score.js --list                 the tasks                --self      checks the checks, without a model
 // Results go to build/scores/ and are compared with the last run of the same model. A key comes from GLAZECODE_KEY.
 // The tasks need nothing but Node. Every check looks at what the program does, never at how it was written.
@@ -240,13 +241,13 @@ async function self() {
   return wrong;
 }
 
-function agent(dir, ask, args) {
+function agent(dir, ask, args, minutes) {
   return new Promise((resolve) => {
     const begun = Date.now();
     // after the time limit the programs it started go too (a server the model left running would hold the folder)
     let late = false;
-    const limit = setTimeout(() => { late = true; if (process.platform === 'win32') cp.spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }); }, 20 * 60 * 1000 - 2000);
-    const child = cp.execFile(process.execPath, [path.join(__dirname, 'agent-run.js'), dir, ask, '--look', ...args], { timeout: 20 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 2e7, env: { ...process.env, ...(key ? { GLAZECODE_KEY: key } : {}) } }, (e, out, err) => { clearTimeout(limit); resolve({ out: `${out}${err}`, ms: Date.now() - begun, ended: !late && (!e || !e.killed) }); });
+    const limit = setTimeout(() => { late = true; if (process.platform === 'win32') cp.spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }); }, minutes * 60 * 1000 - 2000);
+    const child = cp.execFile(process.execPath, [path.join(__dirname, 'agent-run.js'), dir, ask, '--look', ...args], { timeout: minutes * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 2e7, env: { ...process.env, ...(key ? { GLAZECODE_KEY: key } : {}) } }, (e, out, err) => { clearTimeout(limit); resolve({ out: `${out}${err}`, ms: Date.now() - begun, ended: !late && (!e || !e.killed) }); });
   });
 }
 
@@ -261,9 +262,10 @@ async function main() {
   }
   const url = opt('url');
   const model = opt('model');
-  if (!url || !model) { console.log('node build/score.js --url <server>/v1 --model <name> [--only todo,bug] [--times 3] [--deep]\nnode build/score.js --list | --self'); return 2; }
+  if (!url || !model) { console.log('node build/score.js --url <server>/v1 --model <name> [--only todo,bug] [--times 3] [--minutes 60] [--deep]\nnode build/score.js --list | --self'); return 2; }
   const only = opt('only').split(',').filter(Boolean);
   const times = Number(opt('times')) || 1;
+  const minutes = Number(opt('minutes')) || 20;
   const pass = ['--url', url, '--model', model, ...(args.includes('--deep') ? ['--deep'] : [])];
   const version = JSON.parse(fs.readFileSync(path.join(REPO, 'brand.json'), 'utf8')).version || '';
   const results = [];
@@ -271,7 +273,7 @@ async function main() {
     for (let n = 0; n < times; n++) {
       const dir = setUp(task);
       const before = await grade(task, dir);
-      const r = await agent(dir, task.ask, pass);
+      const r = await agent(dir, task.ask, pass, minutes);
       // the server, not the AI: such a run says nothing, so nothing is written down
       const down = r.out.match(/^ERROR: (.*(?:Could not reach|free requests|HTTP 40[123]|HTTP 429|Stopped retrying|None of the free models).*)$/m);
       if (down) { clean(dir); console.log(`\nStopped at "${task.id}", no score was saved: ${down[1]}`); return 1; }
@@ -279,7 +281,7 @@ async function main() {
       const answers = Number((r.out.match(/, (\d+) answers/) || [])[1]) || 0;
       results.push({ id: task.id, score: points(before, checks), answers, seconds: Math.round(r.ms / 1000), failed: checks.filter(([, yes]) => !yes).map(([what]) => what), log: r.out.slice(-6000).split(os.tmpdir()).join('<tmp>').split(os.homedir()).join('~') }); // no names of the person running it
       const last = results[results.length - 1];
-      console.log(`${last.score === 1 ? '✓' : last.score ? '~' : '✗'} ${task.id.padEnd(9)} ${String(Math.round(last.score * 100)).padStart(3)}%  ${String(last.seconds).padStart(4)}s  ${answers} answers${last.failed.length ? `  missing: ${last.failed.join(', ')}` : ''}${r.ended ? '' : '  (stopped after 20 minutes)'}`);
+      console.log(`${last.score === 1 ? '✓' : last.score ? '~' : '✗'} ${task.id.padEnd(9)} ${String(Math.round(last.score * 100)).padStart(3)}%  ${String(last.seconds).padStart(4)}s  ${answers} answers${last.failed.length ? `  missing: ${last.failed.join(', ')}` : ''}${r.ended ? '' : `  (stopped after ${minutes} minutes)`}`);
       clean(dir);
     }
   }
@@ -299,7 +301,7 @@ async function main() {
     console.log(`Last time (${old.version}, ${old.when.slice(0, 10)}): ${Math.round(old.total * 100)}%${moved.length ? `\n${moved.map(([id, a, b]) => `  ${b > a ? 'better' : 'WORSE '} ${id}: ${Math.round(a * 100)}% -> ${Math.round(b * 100)}%`).join('\n')}` : ', every task the same'}`);
   }
   const when = new Date().toISOString();
-  fs.writeFileSync(path.join(folder, `${name}--${when.replace(/[:.]/g, '-')}.json`), `${JSON.stringify({ version, model, when, total, results }, null, 2)}\n`);
+  fs.writeFileSync(path.join(folder, `${name}--${when.replace(/[:.]/g, '-')}.json`), `${JSON.stringify({ version, model, when, minutes, total, results }, null, 2)}\n`);
   return 0;
 }
 
